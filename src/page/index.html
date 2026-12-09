@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Кинопоиск для Plex</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body data-screen="overview">
+<div class="shell-a">
+  <aside class="rail">
+    <div class="brand"><span class="mark">КП</span>Кинопоиск для Plex</div>
+    <nav class="nav" aria-label="Разделы">
+      <a data-n="overview" href="#overview">Обзор <span class="count" id="attention-count" hidden></span></a>
+      <a data-n="check" href="#check">Проверка</a>
+      <a data-n="journal" href="#journal">Журнал</a>
+      <a data-n="settings" href="#settings">Настройки</a>
+    </nav>
+    <div class="rail-foot">
+      <div class="row keystate"><span class="dot" id="rail-dot-primary"></span><span id="rail-key-primary">Ключ: проверяю…</span></div>
+      <div class="faint ver" id="rail-version"></div>
+      <button class="btn quiet" type="button" id="logout">Выйти</button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- полоса про вход по умолчанию: на каждом экране, пока вход — admin / admin (показывает app.js) -->
+    <div class="banner default-banner" id="default-banner" role="status" hidden>
+      <span class="dot miss"></span>
+      <div>Вход по умолчанию — admin / admin. Страницу может открыть любой в вашей сети</div>
+      <button class="btn" type="button" id="default-set">Задать свои логин и пароль</button>
+    </div>
+
+    <!-- обзор -->
+    <section data-s="overview" aria-labelledby="h-overview">
+      <div class="head">
+        <div><h1 id="h-overview">Обзор</h1><p class="dim" id="ov-plex">Загружаю…</p></div>
+        <div class="seg" role="group" aria-label="Период" id="ov-period">
+          <button type="button" data-v="today">Сегодня</button><button type="button" data-v="week">7 дней</button><button type="button" data-v="all" title="последние 20 000 запросов или 90 дней">Весь журнал</button>
+        </div>
+      </div>
+      <div id="ov-error" role="alert"></div>
+      <div id="ov-warnings"></div>
+      <div class="panel strip" id="ov-strip"></div>
+
+      <div class="panel block">
+        <div class="block-head"><h2 id="ov-att-head" tabindex="-1">Требует внимания</h2><span class="dim"><span id="ov-unhide"></span> <a href="#journal?class=notFound">Открыть журнал</a></span></div>
+        <div id="ov-attention"><p class="empty">Загружаю…</p></div>
+      </div>
+
+      <div class="panel block">
+        <div class="block-head"><h2>Недавно сопоставлено</h2></div>
+        <div class="posters" id="ov-recent"></div>
+        <p class="empty" id="ov-recent-empty" hidden>Пока ничего: карточки появятся, когда Plex запросит их у провайдера.</p>
+      </div>
+    </section>
+
+    <!-- проверка -->
+    <section data-s="check" aria-labelledby="h-check">
+      <div class="head"><div><h1 id="h-check">Проверка</h1><p class="dim">Что найдёт провайдер и какую карточку получит Plex</p></div></div>
+      <form class="check-row" id="check-form">
+        <input class="input" id="check-q" type="text" maxlength="500" autocomplete="off" spellcheck="false" placeholder="Название, kp-ID или путь к файлу" aria-label="Название, kp-ID или путь к файлу">
+        <div class="seg" role="group" aria-label="Что проверять" id="check-kind">
+          <button type="button" data-v="movie">Фильм</button><button type="button" data-v="show">Сериал</button>
+        </div>
+        <button class="btn primary" type="submit" id="check-go">Проверить</button>
+      </form>
+      <div id="check-result" aria-live="polite"></div>
+    </section>
+
+    <!-- журнал -->
+    <section data-s="journal" aria-labelledby="h-journal">
+      <div class="head"><div><h1 id="h-journal">Журнал</h1><p class="dim">Всё, что Plex спрашивал у провайдера</p></div><a class="btn" id="j-export" href="/api/journal/export">Скачать файлом</a></div>
+      <div class="tools">
+        <input class="input" id="j-q" type="search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Название, kp-ID или путь к файлу" aria-label="Поиск по журналу">
+        <div class="seg" role="group" aria-label="Итог" id="j-class">
+          <button type="button" data-v="">Все</button><button type="button" data-v="found">Найдено</button><button type="button" data-v="notFound">Не найдено</button><button type="button" data-v="error">Ошибки</button>
+        </div>
+        <select class="select" id="j-kind" aria-label="Вид запроса"></select>
+        <select class="select" id="j-source" aria-label="Откуда ответ">
+          <option value="">Сеть и кэш</option><option value="net">Только сеть</option><option value="cache">Только кэш</option>
+        </select>
+        <select class="select" id="j-period" aria-label="Период">
+          <option value="all" title="последние 20 000 запросов или 90 дней">Весь журнал</option><option value="today">Сегодня</option><option value="week">За 7 дней</option>
+        </select>
+      </div>
+      <div class="panel">
+        <div class="scroll">
+          <table class="journal">
+            <thead><tr><th></th><th>Когда</th><th>Что спросил Plex</th><th>Ответ</th><th>Откуда</th><th class="num">Время</th></tr></thead>
+            <tbody id="j-body"></tbody>
+          </table>
+        </div>
+        <p class="empty" id="j-empty" hidden></p>
+        <div class="foot"><span id="j-count" aria-live="polite"></span><span>Показывать по 50 <button class="btn quiet" type="button" id="j-prev">Назад</button><button class="btn quiet" type="button" id="j-next">Дальше</button></span></div>
+      </div>
+    </section>
+
+    <!-- настройки -->
+    <section data-s="settings" aria-labelledby="h-settings">
+      <div class="head"><div><h1 id="h-settings">Настройки</h1><p class="dim">Сохраняются сразу, перезапуск не нужен</p></div></div>
+      <div id="st-error" role="alert"></div>
+
+      <div class="panel set">
+        <div><h2>Ключ Кинопоиска</h2><p>Бесплатный ключ даёт 500 запросов в сутки. Нужно больше — напишите автору API и поддержите проект: сервис бесплатный и живёт на пожертвования. <a class="ext-link" href="https://kinopoiskapiunofficial.tech/" target="_blank" rel="noopener noreferrer">kinopoiskapiunofficial.tech</a></p></div>
+        <div id="st-keys"><p class="dim">Загружаю…</p></div>
+      </div>
+
+      <div class="panel set">
+        <div><h2>Карточки в Plex</h2><p>Действует на то, что Plex запросит после изменения.</p></div>
+        <div>
+          <div class="item">
+            <div class="line">
+              <div>Строка рейтингов в начале описания<div class="faint small">«Кинопоиск 8.0 · IMDb 7.6»</div><div class="faint small" id="src-summaryRatings"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-summaryRatings" aria-label="Строка рейтингов в начале описания"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-summaryRatings" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Название зарубежных фильмов<div class="faint small" id="src-foreignOriginal"></div></div>
+              <div class="ctl">
+                <div class="seg" role="group" aria-label="Название зарубежных фильмов" id="c-foreignOriginal"><button type="button" data-v="false">Русское</button><button type="button" data-v="true">Оригинальное</button></div></div>
+            </div>
+            <div class="msg" id="flash-foreignOriginal" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Фото актёров<div class="faint small" id="src-personPhotos"></div></div>
+              <div class="ctl">
+                <select class="select" id="c-personPhotos" aria-label="Фото актёров">
+                  <option value="proxy">Уменьшенные, через wsrv.nl</option><option value="own">С адреса провайдера</option><option value="original">Как на Кинопоиске</option>
+                </select></div>
+            </div>
+            <div class="faint small note" id="note-personPhotos" hidden>Выбрано «с провайдера», но общедоступного адреса нет — фото идут через сервис картинок. <button class="link" type="button" id="photos-proxy">Сохранить «уменьшенные»</button></div>
+            <div class="msg" id="flash-personPhotos" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Точная дата выхода<div class="faint small">Выключите, чтобы тратить меньше запросов: один из трёх на фильм. В карточке фильма останется только год; у сериала дата берётся из списка серий</div><div class="faint small" id="src-exactDates"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-exactDates" aria-label="Точная дата выхода"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-exactDates" role="status"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel set">
+        <div><h2>Подключение к Plex</h2><p>Настройки → Metadata Agents → Add Provider.</p></div>
+        <div>
+          <div class="addr"><input class="input" id="addr-movie" type="text" readonly data-path="/movie" aria-label="Адрес провайдера для фильмов"><button class="btn" type="button" data-copy="addr-movie">Скопировать</button></div>
+          <div class="addr"><input class="input" id="addr-tv" type="text" readonly data-path="/tv" aria-label="Адрес провайдера для сериалов"><button class="btn" type="button" data-copy="addr-tv">Скопировать</button></div>
+          <ol class="steps">
+            <li>В Plex откройте Настройки → Metadata Agents и нажмите «Add Provider».</li>
+            <li>Вставьте адрес для фильмов, затем так же добавьте адрес для сериалов.</li>
+            <li>Нажмите «Add Agent» и соберите два агента — «Кинопоиск — фильмы» и «Кинопоиск — сериалы»: основным провайдером в каждом выберите наш, вторым добавьте «Plex Local Media».</li>
+            <li>В настройках библиотеки (Дополнительно → Агент) выберите нужный агент и обновите метаданные.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="panel set" id="st-login-block">
+        <div><h2>Вход</h2><p>Адреса для Plex остаются открытыми: Plex не умеет входить.</p></div>
+        <div>
+          <p class="dim" id="st-login">Загружаю…</p>
+          <form class="pwform" id="pw-form" hidden>
+            <label>Логин<input class="input" id="pw-user" type="text" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" required></label>
+            <label>Нынешний пароль<input class="input" id="pw-old" type="password" autocomplete="current-password" maxlength="256" required></label>
+            <label>Новый пароль<input class="input" id="pw-new" type="password" autocomplete="new-password" maxlength="256" required></label>
+            <div class="faint small">Пароль — от 8 знаков, не admin.</div>
+            <div class="row"><button class="btn primary" type="submit" id="pw-save">Сохранить логин и пароль</button></div>
+            <div class="msg" id="pw-msg" role="status"></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="panel set">
+        <div><h2>Кэш</h2><p>Ответы Кинопоиска, которые провайдер запомнил.</p></div>
+        <div>
+          <div class="line"><div id="st-cache">Кэш Кинопоиска</div><div class="ctl"><span id="cache-ask" hidden>Очистить кэш? <button class="btn" type="button" id="cache-yes">Да, очистить</button> <button class="btn quiet" type="button" id="cache-no">Отмена</button></span><button class="btn" type="button" id="cache-clear">Очистить кэш</button></div></div>
+          <div class="msg" id="cache-msg" role="status"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>

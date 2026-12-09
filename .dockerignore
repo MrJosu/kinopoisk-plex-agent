@@ -1,0 +1,11 @@
+.git
+.github
+target
+docs
+tools
+release
+README.md
+README.en.md
+docker-compose.yml
+unraid
+windows

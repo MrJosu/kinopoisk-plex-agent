@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>kinopoisk-plex-agent</Name>
+  <Repository>ghcr.io/mrjosu/kinopoisk-plex-agent:latest</Repository>
+  <Registry>https://github.com/MrJosu/kinopoisk-plex-agent/pkgs/container/kinopoisk-plex-agent</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/MrJosu/kinopoisk-plex-agent/issues</Support>
+  <Project>https://github.com/MrJosu/kinopoisk-plex-agent</Project>
+  <ReadMe>https://github.com/MrJosu/kinopoisk-plex-agent#readme</ReadMe>
+  <Overview>Поставщик метаданных для Plex на данных Кинопоиска: фильмы и сериалы, постеры, актёры, описания на русском. Для владельцев, которые приводят в порядок свою библиотеку. Нужен бесплатный ключ с kinopoiskapiunofficial.tech (500 запросов в сутки). После запуска откройте страницу (вход admin / admin, смените) и подключите адреса /movie и /tv в Plex: Настройки, Metadata Agents.&#xD;
+&#xD;
+Metadata provider for Plex using Kinopoisk data: movies and TV series, posters, cast, Russian descriptions. For people who tidy up their own library. A free key from kinopoiskapiunofficial.tech is required (500 requests a day). After the start open the web page (login admin / admin, change it) and add the /movie and /tv addresses in Plex: Settings, Metadata Agents.</Overview>
+  <Category>MediaServer:Other Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8485]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/MrJosu/kinopoisk-plex-agent/main/unraid/kinopoisk-plex-agent.xml</TemplateURL>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled/>
+  <DonateText/>
+  <DonateLink/>
+  <Requires/>
+  <Config Name="Порт страницы и адресов для Plex / Port" Target="8485" Default="8485" Mode="tcp" Description="Страница и адреса /movie, /tv для Plex. Web page and the /movie, /tv addresses for Plex." Type="Port" Display="always" Required="true" Mask="false">8485</Config>
+  <Config Name="Данные / Data" Target="/config" Default="/mnt/user/appdata/kinopoisk-plex-agent" Mode="rw" Description="Настройки, журнал и кэш. Settings, journal and cache." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/kinopoisk-plex-agent</Config>
+  <Config Name="Ключ Кинопоиска / Kinopoisk API key" Target="KP_API_KEY" Default="" Mode="" Description="Бесплатный ключ с kinopoiskapiunofficial.tech. Можно оставить пустым и ввести на странице. Free key from kinopoiskapiunofficial.tech; may be left empty and entered on the web page." Type="Variable" Display="always" Required="false" Mask="true"/>
+  <Config Name="Логин страницы / Page user" Target="KP_UI_USER" Default="" Mode="" Description="Необязательно (вместе с паролем). Optional, set together with the password." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Пароль страницы / Page password" Target="KP_UI_PASSWORD" Default="" Mode="" Description="Необязательно (вместе с логином). Optional, set together with the user." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Разрешённые имена / Allowed host names" Target="KP_ALLOWED_HOSTS" Default="" Mode="" Description="Необязательно: имена через запятую, по которым можно открывать страницу, кроме IP-адресов, localhost и домашних имён. Optional: comma-separated names the web page may be opened by, besides IP addresses, localhost and home names." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+</Container>

@@ -1,0 +1,5 @@
+/target/
+*.key
+.env
+/tmp/
+__pycache__/

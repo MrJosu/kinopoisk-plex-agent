@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>Вход — Кинопоиск для Plex</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body class="login-page">
+<main class="panel login">
+  <div class="brand"><span class="mark">КП</span>Кинопоиск для Plex</div>
+  <h1 id="title">Вход</h1>
+  <p class="hint">Войдите, чтобы открыть страницу провайдера.</p>
+  <form id="form" hidden>
+    <label for="user">Логин</label>
+    <input class="input" id="user" name="user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="64" required>
+    <label for="password">Пароль</label>
+    <input class="input" id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+    <button class="btn primary" id="submit" type="submit">Войти</button>
+    <div class="err" id="error" role="alert"></div>
+  </form>
+  <p class="hint note" id="note-default" hidden>Логин и пароль по умолчанию: <span class="nowrap">admin / admin</span>. После входа задайте свои.</p>
+  <p class="hint note" id="note-preset" hidden>Логин и пароль заданы в настройках контейнера (KP_UI_USER, KP_UI_PASSWORD)</p>
+  <p class="hint note" id="note-forgot" hidden>Забыли пароль? Создайте пустой файл <span class="nowrap">reset-login</span> в папке данных контейнера и откройте эту страницу заново — вход вернётся к <span class="nowrap">admin / admin</span>.</p>
+  <p class="hint note" id="note-reset" hidden>Файл настроек был повреждён и отложен как settings.json.bad в папке данных. Вход снова <span class="nowrap">admin / admin</span>; ключ и настройки задайте заново.</p>
+  <div class="err" id="load-error" role="alert"></div>
+</main>
+<script src="/assets/login.js" defer></script>
+</body>
+</html>

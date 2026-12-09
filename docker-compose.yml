@@ -1,0 +1,29 @@
+# Кинопоиск для Plex. Запуск: docker compose up -d
+# Страница: http://<адрес сервера>:8485/  (вход admin / admin — смените при первом входе)
+services:
+  kinopoisk-plex-agent:
+    image: ghcr.io/mrjosu/kinopoisk-plex-agent:latest
+    container_name: kinopoisk-plex-agent
+    ports:
+      - "8485:8485"
+    volumes:
+      # настройки, журнал и кэш; именованный том работает на любом сервере без возни с правами
+      - kp-data:/config
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Moscow
+      # Ключ Кинопоиска (бесплатный: https://kinopoiskapiunofficial.tech/) можно вписать сюда.
+      # Ключ можно не задавать здесь, а ввести на странице: Настройки → Ключ Кинопоиска.
+      KP_API_KEY: ""
+      # Необязательно: логин и пароль для страницы (вместо admin / admin). Задаются оба.
+      # KP_UI_USER: "владелец"
+      # KP_UI_PASSWORD: "длинный-пароль"
+      # Необязательно: имена, по которым можно открывать страницу, кроме адресов, localhost и домашних имён (через запятую).
+      # KP_ALLOWED_HOSTS: "kp.example.org"
+      # Необязательно: общедоступный адрес провайдера (нужен только для KP_PERSON_PHOTOS=own).
+      # KP_PUBLIC_URL: "https://kp.example.org"
+
+volumes:
+  kp-data:
+    # постоянное имя тома (без приставки с названием папки): на него ссылается копирование в README
+    name: kp-data

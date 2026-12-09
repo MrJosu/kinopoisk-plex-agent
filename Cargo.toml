@@ -1,0 +1,49 @@
+[package]
+name = "kp-provider"
+version = "1.0.0"
+description = "Поставщик метаданных Plex (Custom Metadata Provider) на данных Кинопоиска: фильмы и сериалы, страница настройки и журнал"
+license = "MIT"
+repository = "https://github.com/MrJosu/kinopoisk-plex-agent"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "kp_provider"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kp-provider"
+path = "src/main.rs"
+
+[dependencies]
+axum = "=0.8.9"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "fs"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["json", "native-tls"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+regex = "=1.13.2"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+sha1 = "=0.10.7"
+rand = "=0.10.4"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+
+[target.'cfg(unix)'.dependencies]
+# свой OpenSSL: в образе Docker нет системных заголовков libssl
+openssl = { version = "=0.10.82", features = ["vendored"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[profile.release]
+# при панике в запросе падает только его задача: процесс живёт, соединение обрывается (ответа 500 нет —
+# перехватчика паник в приложении нет)
+panic = "unwind"
+
+# хеширование пароля в отладочной сборке иначе занимает секунды (тесты тоже)
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
