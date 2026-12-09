@@ -107,7 +107,9 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/kp-provider.exe dist/kinopoisk-plex-agent.exe
           Copy-Item windows/setup.ps1, windows/start.cmd dist/
-          Compress-Archive -Path dist/kinopoisk-plex-agent.exe, dist/setup.ps1, dist/start.cmd -DestinationPath kinopoisk-plex-agent-windows.zip
+          Copy-Item LICENSE dist/LICENSE.txt
+          Copy-Item assets/LICENSE-SeetaFace.txt dist/
+          Compress-Archive -Path dist/kinopoisk-plex-agent.exe, dist/setup.ps1, dist/start.cmd, dist/LICENSE.txt, dist/LICENSE-SeetaFace.txt -DestinationPath kinopoisk-plex-agent-windows.zip
           # контрольная сумма архива попадёт в текст выпуска
           $hash = (Get-FileHash kinopoisk-plex-agent-windows.zip -Algorithm SHA256).Hash.ToLower()
           "sha256=$hash" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8

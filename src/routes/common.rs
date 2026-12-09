@@ -1,6 +1,7 @@
 //! Общее для маршрутов `/movie` и `/tv`: ошибки, журнал, срок ответа, терпимое чтение тела запроса, правило сбоев
 //! частей карточки, элементы ответа сопоставления, картинки.
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::time::Instant;
 
@@ -15,8 +16,9 @@ use crate::journal::{Class, Entry, Kind as What, Naming};
 use crate::kp::client::{Fetched, ImageKind, KpError};
 use crate::kp::model::{ImageItem, SearchFilm};
 use crate::map::images::{good_url, movie_images};
-use crate::map::{MapOptions, PersonThumbs};
-use crate::kp::model::Film;
+use crate::map::{face_sources, shown_staff, MapOptions, PersonThumbs};
+use crate::kp::model::{Film, StaffEntry};
+use crate::tmdb::PersonRef;
 use crate::matching::{find, find_by_title, Kind, MatchHint, MatchResult, Via};
 use crate::plex::types::{container, Image, Metadata};
 
@@ -35,13 +37,56 @@ pub(crate) fn options(st: &AppState) -> MapOptions {
     let eff = st.settings.effective(&st.cfg);
     let person_photos = match (eff.person_photos, &st.cfg.public_url) {
         (PersonPhotos::Proxy, _) => PersonThumbs::Proxy(st.cfg.image_proxy.clone()),
+        (PersonPhotos::Full, _) => PersonThumbs::Proxy(crate::config::FULL_IMAGE_PROXY.to_string()),
         (PersonPhotos::Own, Some(base)) => PersonThumbs::Own(base.clone()),
         // `own` без общедоступного адреса: из переменных его уже заменил на `proxy` Config::from_env, а выбранное на
         // странице могло остаться после того, как адрес убрали. Plex получает рабочие фото через сервис картинок
         (PersonPhotos::Own, None) => PersonThumbs::Proxy(st.cfg.image_proxy.clone()),
         (PersonPhotos::Original, _) => PersonThumbs::Original,
     };
-    MapOptions { summary_ratings: eff.summary_ratings, foreign_original: eff.foreign_original, person_photos }
+    MapOptions { summary_ratings: eff.summary_ratings, foreign_original: eff.foreign_original, person_photos, ..Default::default() }
+}
+
+/// Фото людей из TMDB для карточки фильма или сериала: номер человека на Кинопоиске → `profile_path`. Пусто, если ключа
+/// TMDB нет или «Фото из TMDB» выключено. Ищутся те, кого карточка покажет (`shown_staff`); ждём не дольше срока
+/// клиента TMDB (4 с), остальное поиск доделает без нас. После отказа ключа (пауза) — только то, что в кэше.
+pub(crate) async fn tmdb_photos(st: &AppState, film: &Film, staff: &[StaffEntry]) -> HashMap<i64, String> {
+    let Some(tmdb) = &st.tmdb else { return HashMap::new() };
+    if !st.settings.effective(&st.cfg).tmdb_photos {
+        return HashMap::new();
+    }
+    let name = |n: &Option<String>| n.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(str::to_string);
+    let people: Vec<PersonRef> = shown_staff(staff)
+        .into_iter()
+        .filter_map(|s| Some(PersonRef { kp_id: s.staff_id.filter(|id| *id > 0)?, name_ru: name(&s.name_ru), name_en: name(&s.name_en) }))
+        .collect();
+    if people.is_empty() {
+        return HashMap::new();
+    }
+    let imdb = film.imdb_id.as_deref().map(str::trim).filter(|i| i.starts_with("tt")).map(str::to_string);
+    tmdb.photos_for_card(film.kinopoisk_id, imdb, people).await
+}
+
+/// Обрезка по лицу возможна: поиск лиц есть, а фото людей идут через сервис картинок по умолчанию («лицо крупнее»,
+/// `KP_IMAGE_PROXY` не задан). В режимах `full`, `own`, `original` и со своим шаблоном — нет.
+pub(crate) fn face_crop_possible(st: &AppState) -> bool {
+    st.faces.is_some() && matches!(options(st).person_photos, PersonThumbs::Proxy(t) if t == crate::config::DEFAULT_IMAGE_PROXY)
+}
+
+/// Фото людей для карточки фильма или сериала (Plex; «Проверка» их не ищет): сначала фото TMDB, затем прямоугольники
+/// лиц на фото первых актёров (TMDB, где оно есть, иначе Кинопоиск). Вместе — не дольше общего срока поиска лиц (5 с)
+/// от начала; что не успело, Plex получит при следующем обновлении карточки (из кэша).
+pub(crate) async fn people_photos(st: &AppState, film: &Film, staff: &[StaffEntry], opt: &mut MapOptions) {
+    let started = Instant::now();
+    opt.tmdb_photos = tmdb_photos(st, film, staff).await;
+    let Some(faces) = &st.faces else { return };
+    if !face_crop_possible(st) || !st.settings.effective(&st.cfg).face_crop {
+        return;
+    }
+    let urls = face_sources(staff, &opt.tmdb_photos);
+    if !urls.is_empty() {
+        opt.face_crops = faces.crops_for_card(film.kinopoisk_id, urls, started).await;
+    }
 }
 
 /// Итог запроса для журнала: класс, текст и то, что известно о найденном.

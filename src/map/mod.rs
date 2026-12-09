@@ -5,8 +5,10 @@ pub mod episodes;
 pub mod images;
 pub mod tv;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
+use crate::config::{DEFAULT_IMAGE_PROXY, FACE_IMAGE_PROXY, FULL_IMAGE_PROXY, TMDB_IMAGE_BASE, TMDB_IMAGE_PROXY};
+use crate::face::{Crop, FACE_ACTORS};
 use crate::kp::model::{Distribution, Film, StaffEntry};
 use crate::kp::text::norm;
 use crate::plex::ids::{item_path, movie_guid, movie_key};
@@ -15,6 +17,11 @@ use crate::plex::types::{GuidRef, Metadata, Person, Rating, Tag};
 
 const MAX_ACTORS: usize = 50;
 const IMDB_IMAGE: &str = "imdb://image.rating";
+/// Профессии групп людей в карточке: актёры (`Role`), режиссёры, сценаристы, продюсеры.
+const ACTORS: &[&str] = &["ACTOR"];
+const DIRECTORS: &[&str] = &["DIRECTOR"];
+const WRITERS: &[&str] = &["WRITER"];
+const PRODUCERS: &[&str] = &["PRODUCER", "PRODUCER_USSR"];
 
 /// Что отдавать в `thumb` у людей.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -36,6 +43,12 @@ pub struct MapOptions {
     pub foreign_original: bool,
     /// Адреса фото людей; переписываются только фото людей Кинопоиска (из адреса достаётся номер).
     pub person_photos: PersonThumbs,
+    /// Фото из TMDB: номер человека на Кинопоиске → `profile_path` (`/abc.jpg`). У кого оно есть, у того в `thumb`
+    /// фото TMDB вместо фото Кинопоиска (`tmdb_thumb`).
+    pub tmdb_photos: HashMap<i64, String>,
+    /// Прямоугольники вокруг лиц: исходное фото (`face_sources`) → прямоугольник. Действуют только у первых
+    /// `FACE_ACTORS` актёров и только через сервис картинок по умолчанию («лицо крупнее»).
+    pub face_crops: HashMap<String, Crop>,
 }
 
 /// Страны, снятое в которых считаем «русским» контентом.
@@ -128,25 +141,101 @@ fn genres(film: &Film) -> Vec<Tag> {
         .collect()
 }
 
-/// Люди нужных профессий: без безымянных и без повторов, не больше `max`.
-fn people(staff: &[StaffEntry], keys: &[&str], max: usize, numbered: bool, photos: &PersonThumbs) -> Vec<Person> {
+/// Кто из людей нужных профессий попадает в карточку: без безымянных и без повторов имени, не больше `max`; с именем.
+fn chosen<'a>(staff: &'a [StaffEntry], keys: &[&str], max: usize) -> Vec<(&'a StaffEntry, &'a str)> {
     let mut seen = HashSet::new();
-    let mut out: Vec<Person> = Vec::new();
+    let mut out = Vec::new();
     for s in staff.iter().filter(|s| keys.contains(&s.profession_key.as_deref().unwrap_or(""))) {
         let Some(name) = text(&s.name_ru).or_else(|| text(&s.name_en)) else { continue };
         if out.len() >= max {
             break;
         }
-        if !seen.insert(name.to_string()) {
-            continue;
+        if seen.insert(name) {
+            out.push((s, name));
         }
-        out.push(Person {
-            tag: name.to_string(),
-            thumb: images::good_url(s.poster_url.as_deref()).map(|url| match (photos, person_photo_id(url)) {
+    }
+    out
+}
+
+/// Все люди, которых покажет карточка (актёры, режиссёры, сценаристы, продюсеры), — те же, что берёт `card`.
+pub fn shown_staff(staff: &[StaffEntry]) -> Vec<&StaffEntry> {
+    [(ACTORS, MAX_ACTORS), (DIRECTORS, usize::MAX), (WRITERS, usize::MAX), (PRODUCERS, usize::MAX)]
+        .into_iter()
+        .flat_map(|(keys, max)| chosen(staff, keys, max))
+        .map(|(s, _)| s)
+        .collect()
+}
+
+/// Адрес фото TMDB для `thumb`. Через сервис картинок — квадрат с лицом у верхнего края (`TMDB_IMAGE_PROXY`), а если
+/// владелец задал свой шаблон (`KP_IMAGE_PROXY`), — по нему. «С провайдера» и «как на Кинопоиске» — прямой адрес TMDB:
+/// провайдер фото TMDB не обрабатывает.
+pub fn tmdb_thumb(path: &str, photos: &PersonThumbs) -> String {
+    let url = format!("{TMDB_IMAGE_BASE}{path}");
+    match photos {
+        PersonThumbs::Proxy(own) if own != DEFAULT_IMAGE_PROXY && own != FULL_IMAGE_PROXY => proxied(own, &url),
+        PersonThumbs::Proxy(_) => proxied(TMDB_IMAGE_PROXY, &url),
+        PersonThumbs::Own(_) | PersonThumbs::Original => url,
+    }
+}
+
+/// Исходное фото человека для обрезки по лицу: фото TMDB, если оно есть, иначе фото Кинопоиска — то, которое
+/// оборачивает шаблон сервиса картинок. Другого нет — `None`.
+fn face_source(s: &StaffEntry, tmdb: &HashMap<i64, String>) -> Option<String> {
+    if let Some(path) = s.staff_id.and_then(|id| tmdb.get(&id)) {
+        return Some(format!("{TMDB_IMAGE_BASE}{path}"));
+    }
+    images::good_url(s.poster_url.as_deref()).filter(|url| person_photo_id(url).is_some()).map(str::to_string)
+}
+
+/// Фото, на которых ищутся лица: первые `FACE_ACTORS` актёров карточки (режиссёры, сценаристы и продюсеры — нет).
+pub fn face_sources(staff: &[StaffEntry], tmdb: &HashMap<i64, String>) -> Vec<String> {
+    let mut urls: Vec<String> = Vec::new();
+    for (s, _) in chosen(staff, ACTORS, MAX_ACTORS).into_iter().take(FACE_ACTORS) {
+        if let Some(url) = face_source(s, tmdb).filter(|u| !urls.contains(u)) {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
+/// Адрес фото, обрезанного по лицу: сервис картинок вырезает прямоугольник из исходника `source` и вписывает его в
+/// квадрат с тёмными полями.
+pub fn face_thumb(source: &str, c: &Crop) -> String {
+    let template = FACE_IMAGE_PROXY
+        .replace("{cx}", &c.x.to_string())
+        .replace("{cy}", &c.y.to_string())
+        .replace("{cw}", &c.w.to_string())
+        .replace("{ch}", &c.h.to_string());
+    proxied(&template, source)
+}
+
+/// Люди нужных профессий: без безымянных и без повторов, не больше `max`. У первых актёров с найденным лицом — фото,
+/// обрезанное по лицу; у кого есть фото TMDB — оно; иначе фото Кинопоиска.
+fn people(staff: &[StaffEntry], keys: &[&str], max: usize, numbered: bool, opt: &MapOptions) -> Vec<Person> {
+    let photos = &opt.person_photos;
+    // обрезка по лицу — только в режиме «лицо крупнее» со встроенным шаблоном сервиса картинок
+    let faces = matches!(photos, PersonThumbs::Proxy(t) if t == DEFAULT_IMAGE_PROXY);
+    let mut out: Vec<Person> = Vec::new();
+    for (s, name) in chosen(staff, keys, max) {
+        let face = (faces && numbered && out.len() < FACE_ACTORS)
+            .then(|| face_source(s, &opt.tmdb_photos))
+            .flatten()
+            .and_then(|src| opt.face_crops.get(&src).map(|c| face_thumb(&src, c)));
+        let from_kp = || {
+            images::good_url(s.poster_url.as_deref()).map(|url| match (photos, person_photo_id(url)) {
                 (PersonThumbs::Proxy(template), Some(_)) => proxied(template, url),
                 (PersonThumbs::Own(base), Some(id)) => format!("{base}/img/person/{id}.jpg"),
                 _ => url.to_string(),
-            }),
+            })
+        };
+        let thumb = match (face, s.staff_id.and_then(|id| opt.tmdb_photos.get(&id))) {
+            (Some(face), _) => Some(face),
+            (None, Some(path)) => Some(tmdb_thumb(path, photos)),
+            (None, None) => from_kp(),
+        };
+        out.push(Person {
+            tag: name.to_string(),
+            thumb,
             role: if numbered { text(&s.description).map(str::to_string) } else { None },
             order: numbered.then_some(out.len() as u32 + 1),
         });
@@ -159,7 +248,6 @@ pub(crate) fn card(film: &Film, staff: &[StaffEntry], opt: &MapOptions) -> Metad
     let (title, original_title) = display_title(film, opt);
     let imgs = images::movie_images(film, &[], &[], &[], &[]);
     let first = |t: &str| imgs.iter().find(|i| i.r#type == t).map(|i| i.url.clone());
-    let base = &opt.person_photos;
     let imdb = film.rating_imdb.filter(|r| *r > 0.0);
     let tags = |v: Vec<String>| v.into_iter().map(|tag| Tag { tag }).collect::<Vec<_>>();
     Metadata {
@@ -174,10 +262,10 @@ pub(crate) fn card(film: &Film, staff: &[StaffEntry], opt: &MapOptions) -> Metad
         image: imgs,
         genre: genres(film),
         country: tags(film.countries.iter().filter_map(|c| text(&c.country)).map(str::to_string).collect()),
-        role: people(staff, &["ACTOR"], MAX_ACTORS, true, base),
-        director: people(staff, &["DIRECTOR"], usize::MAX, false, base),
-        writer: people(staff, &["WRITER"], usize::MAX, false, base),
-        producer: people(staff, &["PRODUCER", "PRODUCER_USSR"], usize::MAX, false, base),
+        role: people(staff, ACTORS, MAX_ACTORS, true, opt),
+        director: people(staff, DIRECTORS, usize::MAX, false, opt),
+        writer: people(staff, WRITERS, usize::MAX, false, opt),
+        producer: people(staff, PRODUCERS, usize::MAX, false, opt),
         rating: imdb.map(|value| Rating { image: IMDB_IMAGE.into(), r#type: "audience".into(), value }).into_iter().collect(),
         guids: film.imdb_id.as_deref().map(str::trim).filter(|i| i.starts_with("tt")).map(|i| GuidRef { id: format!("imdb://{i}") }).into_iter().collect(),
         ..Default::default()

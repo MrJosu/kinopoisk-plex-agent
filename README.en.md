@@ -41,7 +41,7 @@ The page opens at `http://<server address>:8485/`. The data lives in a named vol
 
 The template is [`unraid/kinopoisk-plex-agent.xml`](unraid/kinopoisk-plex-agent.xml). Put it in the folder of user templates for Docker on the Unraid flash drive (`/boot/config/plugins/dockerMan/templates-user`) and add the container from the template list: Docker → Add Container → the `kinopoisk-plex-agent` template. Or find it in Community Applications, when it gets there.
 
-By default the data goes to the `appdata` share, subfolder `kinopoisk-plex-agent`. The container runs as user 99:100, as is usual on Unraid. The optional variables (`KP_UI_USER`, `KP_UI_PASSWORD`, `KP_ALLOWED_HOSTS`) are in the template's advanced settings (Show more settings).
+By default the data goes to the `appdata` share, subfolder `kinopoisk-plex-agent`. The container runs as user 99:100, as is usual on Unraid. The optional variables (`KP_UI_USER`, `KP_UI_PASSWORD`, `KP_ALLOWED_HOSTS`, `KP_TMDB_KEY`) are in the template's advanced settings (Show more settings).
 
 ### Windows
 
@@ -97,6 +97,10 @@ Need more requests a day? The author of the service asks to write to him: the co
 > The service is free and lives on donations. If the provider is useful to you, **please support the author of the service**: the ways to do it are on [his site](https://kinopoiskapiunofficial.tech/). If you need more than 500 requests a day, write to him there as well.
 
 The data belongs to Kinopoisk. The project is not affiliated with Kinopoisk or Plex.
+
+Photos of people, when a TMDB key is set, come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Face detection: SeetaFace Engine (BSD 2-Clause) through the rustface library. The license text is in `assets/LICENSE-SeetaFace.txt`.
 
 ## How to name folders so that everything is found
 
@@ -164,7 +168,7 @@ You can, but carefully.
 
 ## Settings (variables)
 
-On the web page you can set the key and the card settings (ratings line, titles of foreign films: Russian / Original, photos of people, exact date); what is saved on the page takes precedence over the variables. The login is different: if `KP_UI_USER` and `KP_UI_PASSWORD` are set, they decide the login, it cannot be changed on the page, and the `reset-login` file will not bring back `admin` / `admin`.
+On the web page you can set the key and the card settings (ratings line, titles of foreign films: Russian / Original, photos of people, photos from TMDB, exact date); what is saved on the page takes precedence over the variables. The login is different: if `KP_UI_USER` and `KP_UI_PASSWORD` are set, they decide the login, it cannot be changed on the page, and the `reset-login` file will not bring back `admin` / `admin`.
 
 | Variable | Default | What for |
 |---|---|---|
@@ -178,10 +182,26 @@ On the web page you can set the key and the card settings (ratings line, titles 
 | `KP_EXACT_DATES` | on | `0`: do not ask for exact release dates, one request less per movie |
 | `KP_SUMMARY_RATINGS` | on | `0`: do not add the ratings line to the start of the plot |
 | `KP_FOREIGN_TITLES` | Russian | `original`: titles of foreign films are Original (on the page: "Titles of foreign films": Russian / Original) |
-| `KP_PERSON_PHOTOS` | `proxy` | photos of people: `proxy` (reduced through an image service), `own` (from the provider's address), `original` (as on Kinopoisk) |
+| `KP_PERSON_PHOTOS` | `proxy` | photos of people: `proxy` (larger face, through an image service), `full` (whole portrait with side margins, same service), `own` (from the provider's address), `original` (as on Kinopoisk) |
 | `KP_IMAGE_PROXY` | `wsrv.nl` | template of the image service address (`https://…{url}…`) |
+| `KP_TMDB_KEY` | — | optional: a TMDB key, photos of people from TMDB (see below) |
+| `KP_TMDB_KEY_FILE` | — | path to a file with the TMDB key (instead of `KP_TMDB_KEY`) |
 | `KP_BASE_URL` | `https://kinopoiskapiunofficial.tech` | address of the API (usually no need to change) |
 | `TZ` | UTC | time zone for the time in the journal (for example `Europe/Moscow`) |
+
+### Cropping photos to the face
+
+Plex shows an actor as a circle cut from the middle of the picture, and with a tight portrait the circle does not hold the whole face. So the provider finds the face on the photo itself and asks the wsrv.nl image service to cut a square around it. This is done only in the «Лицо крупнее» ("larger face") mode (`KP_PERSON_PHOTOS=proxy`, no custom `KP_IMAGE_PROXY`) and only for the first 30 actors; directors and the rest of the crew stay as they were. What is found is remembered for half a year in the `faces` folder. The card waits for photos of people (together with TMDB) no longer than 5 seconds, so on the first refresh some photos may stay as before; they catch up on the next one. It can be switched off on the web page: «Настройки → Карточки в Plex → Обрезка по лицу» (Settings → Cards in Plex → Crop to the face).
+
+### Photos of people from TMDB
+
+Kinopoisk gives only tight, small portraits. TMDB has bigger and more loosely framed photos for many actors: the provider can take them from there, and where TMDB has no photo, it still takes the one from Kinopoisk. This is optional: without a TMDB key everything works as before.
+
+- The key is free: sign up at [themoviedb.org](https://www.themoviedb.org/), open Settings → API and copy the API Key. Put it into `KP_TMDB_KEY` (or into a file, with its path in `KP_TMDB_KEY_FILE`) and recreate the container.
+- On the web page: «Настройки → Карточки в Plex → Фото из TMDB, где они есть» (Settings → Cards in Plex → Photos from TMDB where available). With a key it is on by default; without a key the switch is unavailable.
+- A person is looked up in the cast and crew of the movie or series on TMDB (by the IMDb number from the Kinopoisk card and by name), and whoever is not there, through Wikidata (by the person's Kinopoisk number). The answers are remembered in the `tmdb` folder: a found photo for half a year, "no photo" for a month.
+- The card waits for TMDB no longer than 4 seconds. If TMDB is too slow, Plex gets the Kinopoisk photos, the lookup finishes on its own, and the next metadata refresh brings the TMDB photos.
+- TMDB is not reachable from Russia: then the photos simply come from Kinopoisk, and after a failed attempt TMDB and Wikidata are not asked for 5 minutes, so that cards do not wait for them. If TMDB does not accept the key, the overview on the web page shows a warning.
 
 ## How to update
 
@@ -196,7 +216,7 @@ Unraid: Docker → the container icon → Force Update. Windows with the ready-m
 
 ## Where the data lives and how to make a backup
 
-In the data folder (`/config` in the container): `settings.json` (settings, the key and the password hash), `journal.jsonl` (the journal), `attention.json` (the «Требует внимания» list), `cache/` (Kinopoisk answers).
+In the data folder (`/config` in the container): `settings.json` (settings, the key and the password hash), `journal.jsonl` (the journal), `attention.json` (the «Требует внимания» list), `cache/` (Kinopoisk answers), `tmdb/` (TMDB answers about photos of people, when a TMDB key is set), `faces/` (faces found on photos).
 
 Backup: stop the container (`docker compose stop`) and copy the folder. For a Docker volume (compose names it `kp-data`), a temporary container takes the volumes from `kinopoisk-plex-agent` and writes an archive next to you:
 

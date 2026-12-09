@@ -975,13 +975,22 @@
     return row;
   }
 
-  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'exactDates'];
+  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'faceCrop', 'exactDates', 'tmdbPhotos'];
   var currentCards = null;
+  var TMDB_HINT = 'Крупнее и лучше кадрированы. Если в TMDB фото нет — берётся с Кинопоиска.';
+  var TMDB_NO_KEY = 'Нужен бесплатный ключ TMDB: переменная KP_TMDB_KEY в настройках контейнера.';
 
   function applyCards(cards) {
     currentCards = cards;
     $('c-summaryRatings').checked = !!cards.summaryRatings;
     $('c-exactDates').checked = !!cards.exactDates;
+    // без ключа TMDB переключатель не действует: он выключен и недоступен, подсказка говорит, чего не хватает
+    $('c-tmdbPhotos').disabled = !cards.tmdbAvailable;
+    $('c-tmdbPhotos').checked = !!cards.tmdbAvailable && !!cards.tmdbPhotos;
+    fill($('hint-tmdbPhotos'), cards.tmdbAvailable ? TMDB_HINT : TMDB_NO_KEY);
+    // обрезка по лицу — только в режиме «лицо крупнее» со встроенным шаблоном сервиса картинок
+    $('c-faceCrop').disabled = !cards.faceCropAvailable;
+    $('c-faceCrop').checked = !!cards.faceCropAvailable && !!cards.faceCrop;
     setSeg($('c-foreignOriginal'), cards.foreignOriginal ? 'true' : 'false');
     // «с провайдера» нельзя выбрать, пока нет общедоступного адреса: отказ с сервера со страницы не вызвать
     var own = $('c-personPhotos').querySelector('option[value="own"]');
@@ -994,10 +1003,12 @@
     $('note-personPhotos').hidden = !ownOff;
     CARD_FIELDS.forEach(function (f) {
       var box = $('src-' + f);
+      // у «Фото из TMDB» и «Обрезки по лицу» переменной контейнера нет: без значения со страницы действует «включено»
+      var noEnv = f === 'tmdbPhotos' || f === 'faceCrop';
       if (cards.fromPage && cards.fromPage[f]) {
-        fill(box, 'Задано здесь · ', h('button', { class: 'link', type: 'button', onclick: function () { saveCard(f, null); } }, 'Вернуть как в контейнере'));
+        fill(box, 'Задано здесь · ', h('button', { class: 'link', type: 'button', onclick: function () { saveCard(f, null); } }, noEnv ? 'Вернуть по умолчанию' : 'Вернуть как в контейнере'));
       } else {
-        fill(box, 'из настроек контейнера');
+        fill(box, noEnv ? 'по умолчанию' : 'из настроек контейнера');
       }
     });
   }
@@ -1079,12 +1090,14 @@
   }
 
   function renderCache(cache) {
-    fill($('st-cache'), 'Кэш Кинопоиска ', h('span', { class: 'dim' }, '— ' + fmtMb(cache.bytes) + ', ' + count(cache.entries, ['запись', 'записи', 'записей'])));
+    fill($('st-cache'), 'Кэш ', h('span', { class: 'dim' }, '— ' + fmtMb(cache.bytes) + ', ' + count(cache.entries, ['запись', 'записи', 'записей'])));
   }
 
   function wireSettings() {
     $('c-summaryRatings').addEventListener('change', function (ev) { saveCard('summaryRatings', ev.target.checked); });
     $('c-exactDates').addEventListener('change', function (ev) { saveCard('exactDates', ev.target.checked); });
+    $('c-tmdbPhotos').addEventListener('change', function (ev) { saveCard('tmdbPhotos', ev.target.checked); });
+    $('c-faceCrop').addEventListener('change', function (ev) { saveCard('faceCrop', ev.target.checked); });
     onSeg($('c-foreignOriginal'), function (v) {
       setSeg($('c-foreignOriginal'), v);
       saveCard('foreignOriginal', v === 'true');

@@ -1,6 +1,6 @@
 [package]
 name = "kp-provider"
-version = "1.0.0"
+version = "1.1.0"
 description = "Поставщик метаданных Plex (Custom Metadata Provider) на данных Кинопоиска: фильмы и сериалы, страница настройки и журнал"
 license = "MIT"
 repository = "https://github.com/MrJosu/kinopoisk-plex-agent"
@@ -27,6 +27,8 @@ sha1 = "=0.10.7"
 rand = "=0.10.4"
 image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png"] }
 argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+# поиск лица на фото людей (SeetaFace, BSD 2-Clause); модель вшита из assets/
+rustface = "=0.1.7"
 
 [target.'cfg(unix)'.dependencies]
 # свой OpenSSL: в образе Docker нет системных заголовков libssl

@@ -29,6 +29,12 @@ pub struct Cards {
     pub person_photos: Option<PersonPhotos>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exact_dates: Option<bool>,
+    /// «Фото из TMDB, где они есть»; переменной окружения для неё нет, по умолчанию включено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmdb_photos: Option<bool>,
+    /// «Обрезка по лицу»; переменной окружения для неё нет, по умолчанию включено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub face_crop: Option<bool>,
 }
 
 /// Пользователь страницы и хеш его пароля.
@@ -88,6 +94,10 @@ pub struct Effective {
     pub foreign_original: bool,
     pub person_photos: PersonPhotos,
     pub exact_dates: bool,
+    /// Брать фото людей из TMDB, где они есть (действует, только если задан ключ TMDB).
+    pub tmdb_photos: bool,
+    /// Обрезать фото актёров по лицу (действует только в режиме «лицо крупнее» со встроенным шаблоном).
+    pub face_crop: bool,
 }
 
 impl fmt::Debug for Effective {
@@ -99,6 +109,8 @@ impl fmt::Debug for Effective {
             .field("foreign_original", &self.foreign_original)
             .field("person_photos", &self.person_photos)
             .field("exact_dates", &self.exact_dates)
+            .field("tmdb_photos", &self.tmdb_photos)
+            .field("face_crop", &self.face_crop)
             .finish()
     }
 }
@@ -218,6 +230,8 @@ impl SettingsStore {
             foreign_original: s.cards.foreign_original.unwrap_or(cfg.foreign_original),
             person_photos: s.cards.person_photos.unwrap_or(cfg.person_photos),
             exact_dates: s.cards.exact_dates.unwrap_or(cfg.exact_dates),
+            tmdb_photos: s.cards.tmdb_photos.unwrap_or(true),
+            face_crop: s.cards.face_crop.unwrap_or(true),
         }
     }
 }

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, record, within, CardError, Outcome, Parts,
+    load_images, match_hint_text, match_item, options, parse_object, people_photos, record, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
 use crate::journal::Kind as What;
@@ -108,7 +108,8 @@ pub(crate) struct MovieCard {
     pub(crate) from_cache: bool,
 }
 
-pub(crate) async fn movie_card(st: &AppState, id: i64) -> Result<MovieCard, CardError> {
+/// `tmdb` — искать фото людей в TMDB и лица на них (карточка для Plex; «Проверка» их не ищет).
+pub(crate) async fn movie_card(st: &AppState, id: i64, tmdb: bool) -> Result<MovieCard, CardError> {
     // номера на Кинопоиске нет, и это помнится: ни людей, ни дат не спрашиваем
     if st.kp.known_missing(id) {
         return Err(CardError::NoCard(KpError::NotFound));
@@ -133,7 +134,11 @@ pub(crate) async fn movie_card(st: &AppState, id: i64) -> Result<MovieCard, Card
     if film.stale {
         notes.push("карточка из устаревшего кэша".to_string());
     }
-    let metadata = movie_metadata(&film.value, &staff, &dist, &options(st));
+    let mut opt = options(st);
+    if tmdb {
+        people_photos(st, &film.value, &staff, &mut opt).await;
+    }
+    let metadata = movie_metadata(&film.value, &staff, &dist, &opt);
     Ok(MovieCard { metadata, notes, from_cache: parts.from_cache })
 }
 
@@ -142,7 +147,7 @@ async fn metadata_answer(st: &AppState, key: &str, t0: Instant) -> Response {
         Ok(id) => id,
         Err(r) => return r,
     };
-    let card = match movie_card(st, id).await {
+    let card = match movie_card(st, id, true).await {
         Ok(c) => c,
         Err(e) => return fail(st, WHAT_CARD, key, t0, &e),
     };

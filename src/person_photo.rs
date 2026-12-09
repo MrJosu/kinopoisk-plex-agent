@@ -20,8 +20,8 @@ const QUALITY: u8 = 85;
 const MAX_SIDE: u32 = 4000;
 const MAX_ALLOC: u64 = 64 * 1024 * 1024;
 
-/// JPEG или PNG → квадратный JPEG 400×400: портрет целиком посередине, вокруг — размытый притемнённый фон из него же.
-pub fn fit_portrait(src: &[u8]) -> Result<Vec<u8>, String> {
+/// JPEG или PNG → картинка, но не больше 4000 точек по стороне и не больше 64 МБ памяти на разбор.
+pub fn decode_limited(src: &[u8]) -> Result<image::DynamicImage, String> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(src))
         .with_guessed_format()
         .map_err(|e| format!("картинка не разобрана: {e}"))?;
@@ -30,7 +30,12 @@ pub fn fit_portrait(src: &[u8]) -> Result<Vec<u8>, String> {
     limits.max_image_height = Some(MAX_SIDE);
     limits.max_alloc = Some(MAX_ALLOC);
     reader.limits(limits);
-    let photo = reader.decode().map_err(|e| format!("картинка не разобрана: {e}"))?;
+    reader.decode().map_err(|e| format!("картинка не разобрана: {e}"))
+}
+
+/// JPEG или PNG → квадратный JPEG 400×400: портрет целиком посередине, вокруг — размытый притемнённый фон из него же.
+pub fn fit_portrait(src: &[u8]) -> Result<Vec<u8>, String> {
+    let photo = decode_limited(src)?;
     let (pw, ph) = (photo.width(), photo.height());
     if pw == 0 || ph == 0 {
         return Err("пустая картинка".into());

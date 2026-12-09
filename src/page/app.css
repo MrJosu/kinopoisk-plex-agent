@@ -245,6 +245,7 @@ td .sub { display: block; color: var(--faint); font-size: 12.5px; overflow-wrap:
 .sw input:checked + .track::after { left: 21px; }
 .sw input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sw input:disabled { cursor: default; }
+.sw input:disabled + .track { opacity: .5; }
 .addr { display: flex; gap: 8px; margin-bottom: 8px; }
 .steps { margin: 14px 0 0; padding-left: 20px; color: var(--dim); display: grid; gap: 4px; }
 

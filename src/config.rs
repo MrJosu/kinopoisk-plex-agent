@@ -34,6 +34,13 @@ pub struct Config {
     pub data_dir_warning: Option<String>,
     /// Предупреждения о негодных настройках, найденные при разборе (выводятся при запуске).
     warnings: Vec<String>,
+    /// `KP_TMDB_KEY` или файл из `KP_TMDB_KEY_FILE`: ключ TMDB для фото людей (необязательно). Нет ключа — фото только
+    /// с Кинопоиска, в TMDB и Викиданные запросов нет.
+    pub tmdb_key: Option<String>,
+    /// `KP_TMDB_BASE_URL`: адрес API TMDB (для тестов, как `KP_BASE_URL`).
+    pub tmdb_base: String,
+    /// `KP_WIKIDATA_URL`: адрес запросов SPARQL Викиданных (для тестов).
+    pub wikidata_url: String,
 }
 
 /// Ключ и пароль в `Debug` не попадают.
@@ -55,21 +62,44 @@ impl std::fmt::Debug for Config {
             .field("ui_login", &self.ui_login.as_ref().map(|(user, _)| user))
             .field("data_dir_warning", &self.data_dir_warning)
             .field("warnings", &self.warnings)
+            .field("tmdb_key", &self.tmdb_key.is_some())
+            .field("tmdb_base", &self.tmdb_base)
+            .field("wikidata_url", &self.wikidata_url)
             .finish()
     }
 }
 
 /// Конец предупреждения о негодном ключе; по нему обзор находит его и убирает, когда ключ задан на странице.
 pub const KEY_JUNK: &str = "не похож на ключ (в нём пробелы или не латинские знаки) и пропущен; задайте ключ заново или введите его на странице";
+/// То же про ключ TMDB: на странице его не задать, а без него фото просто с Кинопоиска.
+const TMDB_KEY_JUNK: &str = "не похож на ключ (в нём пробелы или не латинские знаки) и пропущен: фото людей берутся с Кинопоиска";
 
-/// Шаблон сервиса картинок по умолчанию: квадрат 400×400, портрет целиком, по бокам тёмные поля.
-pub const DEFAULT_IMAGE_PROXY: &str = "https://wsrv.nl/?url={url}&w=400&h=400&fit=contain&cbg=202020&output=jpg&q=85";
+/// API TMDB и запросы к Викиданным по умолчанию.
+pub const DEFAULT_TMDB_BASE: &str = "https://api.themoviedb.org/3";
+pub const DEFAULT_WIKIDATA_URL: &str = "https://query.wikidata.org/sparql";
+/// Начало адреса фото TMDB: к нему дописывается `profile_path` (`/abc.jpg`); h632 — портрет высотой 632 точки.
+pub const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/h632";
+/// Шаблон сервиса картинок для фото TMDB: квадрат 400×400, лицо у верхнего края. Портрет TMDB свободнее, чем у
+/// Кинопоиска, поэтому его не вписывают с полями, а обрезают сверху вниз.
+pub const TMDB_IMAGE_PROXY: &str = "https://wsrv.nl/?url={url}&w=400&h=460&fit=cover&a=top&output=jpg&q=85";
 
-/// Фото людей в `thumb`: через сервис картинок, с самого провайдера или как у Кинопоиска.
+/// Шаблон сервиса картинок для фото с найденным лицом: сервис сначала вырезает прямоугольник вокруг лица (`cx`, `cy`,
+/// `cw`, `ch` в точках исходника), потом вписывает его в квадрат 400×400 с тёмными полями по бокам.
+pub const FACE_IMAGE_PROXY: &str =
+    "https://wsrv.nl/?url={url}&cx={cx}&cy={cy}&cw={cw}&ch={ch}&precrop&w=400&h=400&fit=contain&cbg=202020&output=jpg&q=85";
+
+/// Шаблон сервиса картинок по умолчанию: полотно 400×500 с портретом целиком и узкими тёмными полями по бокам.
+/// Plex вырезает круг из середины — лицо выходит крупнее, а срезаются только макушка и шея.
+pub const DEFAULT_IMAGE_PROXY: &str = "https://wsrv.nl/?url={url}&w=400&h=500&fit=contain&cbg=202020&output=jpg&q=85";
+/// Режим `full`: квадрат 400×400, портрет целиком, поля по бокам шире.
+pub const FULL_IMAGE_PROXY: &str = "https://wsrv.nl/?url={url}&w=400&h=400&fit=contain&cbg=202020&output=jpg&q=85";
+
+/// Фото людей в `thumb`: через сервис картинок (лицо крупнее или портрет целиком), с самого провайдера или как у Кинопоиска.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PersonPhotos {
     Proxy,
+    Full,
     Own,
     Original,
 }
@@ -80,34 +110,7 @@ impl Config {
         let non_empty = |name: &str| var(name).filter(|v| !v.trim().is_empty());
 
         let mut warnings = Vec::new();
-        // ключ — печатные латинские знаки без пробелов; заготовка вроде «вставьте-ключ» ключом не считается
-        // (само значение не выводится). Негодный KP_API_KEY пропускается, и берётся файл из KP_API_KEY_FILE.
-        let mut key_rejected = false;
-        let mut api_key = None;
-        if let Some(k) = non_empty("KP_API_KEY").map(|k| k.trim().to_string()) {
-            if k.bytes().all(|b| b.is_ascii_graphic()) {
-                api_key = Some(k);
-            } else {
-                key_rejected = true;
-                warnings.push(format!("KP_API_KEY {KEY_JUNK}"));
-            }
-        }
-        if api_key.is_none() {
-            let from_file = non_empty("KP_API_KEY_FILE").and_then(|path| {
-                let text = std::fs::read_to_string(path.trim()).ok()?;
-                // файл из Блокнота может начинаться с метки порядка байтов
-                let key = text.trim_start_matches('\u{feff}').trim().to_string();
-                (!key.is_empty()).then_some(key)
-            });
-            match from_file {
-                Some(k) if k.bytes().all(|b| b.is_ascii_graphic()) => api_key = Some(k),
-                Some(_) => {
-                    key_rejected = true;
-                    warnings.push(format!("Ключ в файле из KP_API_KEY_FILE {KEY_JUNK}"));
-                }
-                None => {}
-            }
-        }
+        let (api_key, key_rejected) = read_key(&non_empty, "KP_API_KEY", "KP_API_KEY_FILE", KEY_JUNK, &mut warnings);
 
         let summary_ratings = !matches!(
             non_empty("KP_SUMMARY_RATINGS")
@@ -146,10 +149,11 @@ impl Config {
 
         let mut person_photos = match non_empty("KP_PERSON_PHOTOS").map(|v| v.trim().to_lowercase()).as_deref() {
             None | Some("proxy" | "fit") => PersonPhotos::Proxy,
+            Some("full") => PersonPhotos::Full,
             Some("own") => PersonPhotos::Own,
             Some("original") => PersonPhotos::Original,
             Some(other) => {
-                warnings.push(format!("KP_PERSON_PHOTOS={other}: неизвестное значение (proxy, own или original); используется proxy"));
+                warnings.push(format!("KP_PERSON_PHOTOS={other}: неизвестное значение (proxy, full, own или original); используется proxy"));
                 PersonPhotos::Proxy
             }
         };
@@ -189,7 +193,22 @@ impl Config {
             }
         };
 
+        // ключ TMDB по тем же правилам, что ключ Кинопоиска; файл задан, но ключа в нём нет — предупреждение
+        let (tmdb_key, tmdb_junk) = read_key(&non_empty, "KP_TMDB_KEY", "KP_TMDB_KEY_FILE", TMDB_KEY_JUNK, &mut warnings);
+        if let (None, false, Some(path)) = (&tmdb_key, tmdb_junk, non_empty("KP_TMDB_KEY_FILE")) {
+            warnings.push(format!(
+                "задана переменная KP_TMDB_KEY_FILE ({}), но файл не удалось прочитать или он пуст: фото людей берутся с Кинопоиска",
+                path.trim()
+            ));
+        }
+        let url_or = |name: &str, default: &str| {
+            non_empty(name).map(|u| u.trim().trim_end_matches('/').to_string()).unwrap_or_else(|| default.to_string())
+        };
+
         Config {
+            tmdb_key,
+            tmdb_base: url_or("KP_TMDB_BASE_URL", DEFAULT_TMDB_BASE),
+            wikidata_url: url_or("KP_WIKIDATA_URL", DEFAULT_WIKIDATA_URL),
             ui_login,
             data_dir_warning: None,
             public_url,
@@ -213,6 +232,40 @@ impl Config {
                 .map(|u| u.trim().trim_end_matches('/').to_string())
                 .unwrap_or_else(|| "https://kinopoiskapiunofficial.tech".to_string()),
         }
+    }
+}
+
+/// Ключ из переменной `var`, а если её нет или ключ в ней негоден — из файла, путь к которому в `file_var`. Ключ —
+/// печатные латинские знаки без пробелов; заготовка вроде «вставьте-ключ» ключом не считается: она пропускается с
+/// предупреждением (`… {junk}`), само значение не выводится. Второе значение — ключ нашёлся, но негоден.
+fn read_key(
+    non_empty: &impl Fn(&str) -> Option<String>,
+    var: &str,
+    file_var: &str,
+    junk: &str,
+    warnings: &mut Vec<String>,
+) -> (Option<String>, bool) {
+    let mut rejected = false;
+    if let Some(k) = non_empty(var).map(|k| k.trim().to_string()) {
+        if k.bytes().all(|b| b.is_ascii_graphic()) {
+            return (Some(k), false);
+        }
+        rejected = true;
+        warnings.push(format!("{var} {junk}"));
+    }
+    let from_file = non_empty(file_var).and_then(|path| {
+        let text = std::fs::read_to_string(path.trim()).ok()?;
+        // файл из Блокнота может начинаться с метки порядка байтов
+        let key = text.trim_start_matches('\u{feff}').trim().to_string();
+        (!key.is_empty()).then_some(key)
+    });
+    match from_file {
+        Some(k) if k.bytes().all(|b| b.is_ascii_graphic()) => (Some(k), rejected),
+        Some(_) => {
+            warnings.push(format!("Ключ в файле из {file_var} {junk}"));
+            (None, true)
+        }
+        None => (None, rejected),
     }
 }
 
@@ -363,6 +416,8 @@ mod tests {
             assert!(warnings(&c).is_empty());
         }
         assert_eq!(env(&[("KP_PERSON_PHOTOS", " Original ")]).person_photos, PersonPhotos::Original);
+        assert_eq!(env(&[("KP_PERSON_PHOTOS", "Full")]).person_photos, PersonPhotos::Full);
+        assert!(DEFAULT_IMAGE_PROXY.contains("&w=400&h=500&") && FULL_IMAGE_PROXY.contains("&w=400&h=400&"));
         let c = env(&[("KP_PERSON_PHOTOS", "OWN"), ("KP_PUBLIC_URL", "https://kp.example.org/")]);
         assert_eq!(c.person_photos, PersonPhotos::Own);
         assert_eq!(c.public_url.as_deref(), Some("https://kp.example.org"));
@@ -381,7 +436,7 @@ mod tests {
 
         let c = env(&[("KP_PERSON_PHOTOS", "чушь")]);
         assert_eq!(c.person_photos, PersonPhotos::Proxy);
-        assert_eq!(warnings(&c), ["KP_PERSON_PHOTOS=чушь: неизвестное значение (proxy, own или original); используется proxy"]);
+        assert_eq!(warnings(&c), ["KP_PERSON_PHOTOS=чушь: неизвестное значение (proxy, full, own или original); используется proxy"]);
 
         // шаблон сервиса картинок
         assert_eq!(env(&[]).image_proxy, DEFAULT_IMAGE_PROXY);
@@ -477,6 +532,45 @@ mod tests {
         let c = env(vec![("KP_API_KEY_FILE", path)]);
         assert_eq!(c.api_key.as_deref(), Some("bom-key-2"));
         assert!(c.startup_warnings().iter().all(|t| !t.contains("не похож")));
+    }
+
+    #[test]
+    fn tmdb_key_is_read_like_the_kinopoisk_key_and_never_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tmdb");
+        let path = file.to_string_lossy().to_string();
+        let env = |pairs: Vec<(&'static str, String)>| {
+            Config::from_env(move |k| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()))
+        };
+        // по умолчанию ключа нет, адреса — настоящие, предупреждений про TMDB нет
+        let c = env(vec![]);
+        assert_eq!(c.tmdb_key, None);
+        assert_eq!((c.tmdb_base.as_str(), c.wikidata_url.as_str()), (DEFAULT_TMDB_BASE, DEFAULT_WIKIDATA_URL));
+        assert!(!c.startup_warnings().iter().any(|w| w.contains("TMDB")));
+        // из переменной: без пробелов по краям; пустая — нет ключа
+        let c = env(vec![("KP_TMDB_KEY", "  tmdb-secret-0042 \n".into())]);
+        assert_eq!(c.tmdb_key.as_deref(), Some("tmdb-secret-0042"));
+        assert!(!format!("{c:?}").contains("tmdb-secret-0042"), "ключа TMDB нет в Debug");
+        assert_eq!(env(vec![("KP_TMDB_KEY", "   ".into())]).tmdb_key, None);
+        // из файла (с меткой порядка байтов)
+        std::fs::write(&file, "\u{feff}tmdb-file-0043\n").unwrap();
+        let c = env(vec![("KP_TMDB_KEY_FILE", path.clone())]);
+        assert_eq!(c.tmdb_key.as_deref(), Some("tmdb-file-0043"));
+        assert!(!format!("{c:?}").contains("tmdb-file-0043"));
+        // негодный — пропущен с предупреждением без значения; ключ Кинопоиска это не трогает
+        let c = env(vec![("KP_TMDB_KEY", "вставьте ключ".into()), ("KP_API_KEY", "kp-key-1".into())]);
+        assert_eq!(c.tmdb_key, None);
+        assert_eq!(c.api_key.as_deref(), Some("kp-key-1"));
+        let w = c.startup_warnings();
+        assert!(w.iter().any(|t| t.starts_with("KP_TMDB_KEY не похож на ключ") && t.contains("с Кинопоиска")), "{w:?}");
+        assert!(!w.iter().any(|t| t.contains("вставьте")), "{w:?}");
+        // файл задан, но его нет
+        let missing = dir.path().join("нет-такого").to_string_lossy().to_string();
+        let w = env(vec![("KP_TMDB_KEY_FILE", missing)]).startup_warnings();
+        assert!(w.iter().any(|t| t.contains("KP_TMDB_KEY_FILE") && t.contains("не удалось прочитать")), "{w:?}");
+        // адреса для тестов: без завершающего `/`
+        let c = env(vec![("KP_TMDB_BASE_URL", "http://127.0.0.1:9/3/".into()), ("KP_WIKIDATA_URL", " http://127.0.0.1:9/sparql ".into())]);
+        assert_eq!((c.tmdb_base.as_str(), c.wikidata_url.as_str()), ("http://127.0.0.1:9/3", "http://127.0.0.1:9/sparql"));
     }
 
     #[test]

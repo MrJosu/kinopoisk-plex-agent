@@ -22,6 +22,9 @@ services:
       # KP_ALLOWED_HOSTS: "kp.example.org"
       # Необязательно: общедоступный адрес провайдера (нужен только для KP_PERSON_PHOTOS=own).
       # KP_PUBLIC_URL: "https://kp.example.org"
+      # Необязательно: бесплатный ключ TMDB (themoviedb.org → Settings → API) — фото актёров крупнее, где они есть в TMDB.
+      # Без ключа фото берутся с Кинопоиска, как обычно; из России TMDB недоступен.
+      # KP_TMDB_KEY: ""
 
 volumes:
   kp-data:

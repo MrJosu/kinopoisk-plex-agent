@@ -325,8 +325,9 @@ async fn run(st: &AppState, kind: Kind, parsed: &Parsed, season: Option<u32>) ->
     let film_for_page: Option<crate::kp::model::Film>;
     let (metadata, mut notes) = match kind {
         Kind::Movie => {
-            let first = movie::movie_card(st, id).await;
-            let (now_id, card, swapped) = match retry_on_dead_path_id(st, &parsed.hint, kind, id, via, first, |n| movie::movie_card(st, n)).await {
+            // проверка показывает фото Кинопоиска: TMDB она не спрашивает
+            let first = movie::movie_card(st, id, false).await;
+            let (now_id, card, swapped) = match retry_on_dead_path_id(st, &parsed.hint, kind, id, via, first, |n| movie::movie_card(st, n, false)).await {
                 Ok(x) => x,
                 Err(e) => return kp_failure(&e),
             };

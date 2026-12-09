@@ -9,12 +9,12 @@ use serde_json::{json, Map, Value};
 
 use super::overview::{bounded, daily_limit, key_state_text, quota_error, KEY_CHECK_WAIT, QUOTA_WAIT};
 use super::ApiJson;
-use crate::app::{give_key, AppState};
+use crate::app::{give_key, AppState, Caches};
 use crate::config::PersonPhotos;
 use crate::kp::cache::CacheStats;
 use crate::kp::client::KpError;
 use crate::kp::model::Quota;
-use crate::routes::common::error;
+use crate::routes::common::{error, face_crop_possible};
 
 /// Ключ не длиннее (настоящие — 36 знаков).
 const MAX_KEY_CHARS: usize = 200;
@@ -64,13 +64,21 @@ fn cards_json(st: &AppState) -> Value {
         "foreignOriginal": eff.foreign_original,
         "personPhotos": eff.person_photos,
         "exactDates": eff.exact_dates,
+        "tmdbPhotos": eff.tmdb_photos,
+        "faceCrop": eff.face_crop,
         // «с провайдера» можно выбрать только при общедоступном адресе (так же отказывает и POST)
         "ownPhotosAvailable": st.cfg.public_url.is_some(),
+        // фото из TMDB действуют только с ключом TMDB (KP_TMDB_KEY)
+        "tmdbAvailable": st.tmdb.is_some(),
+        // обрезка по лицу действует только в режиме «лицо крупнее» со встроенным шаблоном сервиса картинок
+        "faceCropAvailable": face_crop_possible(st),
         "fromPage": {
             "summaryRatings": page.summary_ratings.is_some(),
             "foreignOriginal": page.foreign_original.is_some(),
             "personPhotos": page.person_photos.is_some(),
             "exactDates": page.exact_dates.is_some(),
+            "tmdbPhotos": page.tmdb_photos.is_some(),
+            "faceCrop": page.face_crop.is_some(),
         },
     })
 }
@@ -193,9 +201,9 @@ fn apply<T>(target: &mut Option<T>, change: Change<T>) {
 }
 
 pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<String, Value>>) -> Response {
-    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates")) {
+    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates" | "tmdbPhotos" | "faceCrop")) {
         let shown: String = unknown.chars().take(40).collect();
-        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos и exactDates"));
+        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos, exactDates, tmdbPhotos и faceCrop"));
     }
     let ratings = match flag(&body, "summaryRatings") {
         Ok(c) => c,
@@ -209,25 +217,38 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
         Ok(c) => c,
         Err(r) => return r,
     };
+    // без ключа TMDB настройка сохраняется, но не действует (страница её не даёт переключить)
+    let tmdb = match flag(&body, "tmdbPhotos") {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    // в другом режиме фото настройка тоже сохраняется: подействует, когда вернётся «лицо крупнее»
+    let face = match flag(&body, "faceCrop") {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let photos = match body.get("personPhotos") {
         None => Change::Keep,
         Some(Value::Null) => Change::Clear,
         Some(Value::String(s)) => match s.as_str() {
             "proxy" => Change::Set(PersonPhotos::Proxy),
+            "full" => Change::Set(PersonPhotos::Full),
             "original" => Change::Set(PersonPhotos::Original),
             "own" if st.cfg.public_url.is_none() => {
                 return bad("Фото с адреса провайдера Plex не откроет из домашней сети: для них нужен общедоступный адрес. Задайте переменную KP_PUBLIC_URL в настройках контейнера и перезапустите его.");
             }
             "own" => Change::Set(PersonPhotos::Own),
-            _ => return bad("«personPhotos» бывает такой: proxy (через сервис картинок), own (с адреса провайдера) или original (как у Кинопоиска)"),
+            _ => return bad("«personPhotos» бывает такой: proxy (лицо крупнее, через сервис картинок), full (портрет целиком, через сервис картинок), own (с адреса провайдера) или original (как у Кинопоиска)"),
         },
-        Some(_) => return bad("«personPhotos» — строка: proxy, own или original, либо null"),
+        Some(_) => return bad("«personPhotos» — строка: proxy, full, own или original, либо null"),
     };
     let saved = st.settings.update(|s| {
         apply(&mut s.cards.summary_ratings, ratings);
         apply(&mut s.cards.foreign_original, foreign);
         apply(&mut s.cards.person_photos, photos);
         apply(&mut s.cards.exact_dates, exact);
+        apply(&mut s.cards.tmdb_photos, tmdb);
+        apply(&mut s.cards.face_crop, face);
     });
     if let Err(text) = saved {
         return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{text}. Настройка действует до перезапуска программы"));
@@ -238,15 +259,16 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
 // ---- кэш ----
 
 async fn cache_json(st: &AppState) -> Value {
-    let kp = st.kp.clone();
-    let s = tokio::task::spawn_blocking(move || kp.cache().stats_remembered()).await.unwrap_or(CacheStats { entries: 0, bytes: 0 });
+    let caches = Caches::of(st);
+    let s = tokio::task::spawn_blocking(move || caches.stats()).await.unwrap_or(CacheStats { entries: 0, bytes: 0 });
     json!({ "bytes": s.bytes, "entries": s.entries })
 }
 
 /// Тело — любой JSON (`{}`): запрос без JSON, например форма с чужой страницы, не принимается.
 pub async fn cache_clear(State(st): State<AppState>, ApiJson(_): ApiJson<Value>) -> Response {
-    let kp = st.kp.clone();
-    let cleared = tokio::task::spawn_blocking(move || kp.cache().clear()).await;
+    // ответы Кинопоиска, TMDB и найденные лица — все вместе
+    let caches = Caches::of(&st);
+    let cleared = tokio::task::spawn_blocking(move || caches.clear()).await;
     match cleared {
         Ok(Ok(())) => Json(cache_json(&st).await).into_response(),
         Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, &format!("Кэш очистить не удалось: {e}")),

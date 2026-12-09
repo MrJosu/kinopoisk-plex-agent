@@ -3,10 +3,12 @@ use std::sync::Arc;
 use kp_provider::app::{build_app, give_key, photo_client, AppState, DEADLINE, FIT_JOBS, PHOTO_SOURCE};
 use kp_provider::auth::Auth;
 use kp_provider::config::{data_dir_warning, Config, PERMISSIONS_HINT};
+use kp_provider::face::{self, FaceFinder};
 use kp_provider::journal::Journal;
 use kp_provider::kp::cache::DiskCache;
 use kp_provider::kp::client::KpClient;
 use kp_provider::settings::{startup_warnings, SettingsStore};
+use kp_provider::tmdb::TmdbClient;
 
 #[tokio::main]
 async fn main() {
@@ -44,6 +46,26 @@ async fn main() {
     }
     let kp = Arc::new(KpClient::new(&cfg.kp_base, cfg.api_key.clone(), cache));
     give_key(&kp, &settings, &cfg);
+    // фото людей из TMDB — только с ключом TMDB; свой кэш в папке `tmdb`. Папка не создаётся — фото с Кинопоиска
+    let tmdb = cfg.tmdb_key.clone().and_then(|key| match DiskCache::new(cfg.data_dir.join("tmdb")) {
+        Ok(cache) => Some(Arc::new(TmdbClient::new(&cfg.tmdb_base, &cfg.wikidata_url, key, cache))),
+        Err(e) => {
+            eprintln!("Предупреждение: не удалось создать папку кэша TMDB в {}: {e}; фото людей берутся с Кинопоиска", cfg.data_dir.display());
+            None
+        }
+    });
+    // поиск лиц на фото актёров: вшитая модель и свой кэш в папке `faces`; не вышло — фото без обрезки по лицу
+    let faces = match (face::model(), DiskCache::new(cfg.data_dir.join("faces"))) {
+        (Some(_), Ok(cache)) => Some(Arc::new(FaceFinder::new(cache, Arc::new(face::seeta)))),
+        (None, _) => {
+            eprintln!("Предупреждение: модель поиска лиц не разобралась; фото актёров — без обрезки по лицу");
+            None
+        }
+        (_, Err(e)) => {
+            eprintln!("Предупреждение: не удалось создать папку кэша лиц в {}: {e}; фото актёров — без обрезки по лицу", cfg.data_dir.display());
+            None
+        }
+    };
     let journal = Arc::new(Journal::open(Some(cfg.data_dir.join("journal.jsonl"))));
     let auth = match Auth::new(settings.clone(), cfg.ui_login.clone()) {
         Ok(a) => Arc::new(a.with_data_dir(cfg.data_dir.clone())),
@@ -64,6 +86,8 @@ async fn main() {
         settings,
         auth,
         startup_warnings: Arc::new(warnings),
+        tmdb,
+        faces,
     });
 
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {

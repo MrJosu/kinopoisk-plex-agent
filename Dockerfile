@@ -9,6 +9,8 @@ RUN mkdir src \
     && echo "fn main() {}" > src/main.rs \
     && cargo build --release --locked \
     ; rm -rf src
+# модель поиска лиц вшивается в программу при сборке (include_bytes!)
+COPY assets assets
 COPY src src
 # touch: заглушки были новее настоящих файлов по времени — без него cargo счёл бы сборку свежей
 RUN touch src/lib.rs src/main.rs \
@@ -26,6 +28,8 @@ RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /src/target/release/kp-provider /usr/local/bin/kp-provider
+# лицензия вшитой модели поиска лиц (BSD 2-Clause требует её и при распространении программы)
+COPY --from=build /src/assets/LICENSE-SeetaFace.txt /usr/share/doc/kinopoisk-plex-agent/LICENSE-SeetaFace.txt
 ENV KP_DATA=/config KP_PORT=8485
 EXPOSE 8485
 # папка данных принадлежит пользователю 99:100 — иначе на пустом томе или без bind mount писать некому

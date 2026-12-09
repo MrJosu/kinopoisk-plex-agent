@@ -1,6 +1,7 @@
 pub mod app;
 pub mod auth;
 pub mod config;
+pub mod face;
 pub mod journal;
 pub mod kp;
 pub mod map;
@@ -9,3 +10,4 @@ pub mod person_photo;
 pub mod plex;
 pub mod routes;
 pub mod settings;
+pub mod tmdb;

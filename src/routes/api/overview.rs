@@ -33,6 +33,8 @@ const MAX_KEY_CHARS: usize = 400;
 pub(crate) const QUOTA_WAIT: Duration = Duration::from_secs(8);
 /// Проверка нового ключа может ждать дольше: человек ждёт ответа и готов подождать.
 pub(crate) const KEY_CHECK_WAIT: Duration = Duration::from_secs(20);
+/// TMDB ответил на ключ отказом (401).
+const TMDB_KEY_REJECTED: &str = "TMDB не принял ключ: фото актёров берутся с Кинопоиска. Проверьте KP_TMDB_KEY.";
 
 /// Запрос к Кинопоиску не дольше `limit`.
 pub(crate) async fn bounded<T>(limit: Duration, work: impl Future<Output = Result<T, KpError>>) -> Result<T, KpError> {
@@ -105,6 +107,9 @@ fn warnings(st: &AppState, quota: &Result<Quota, KpError>) -> Vec<String> {
     if eff.person_photos == PersonPhotos::Own && st.cfg.public_url.is_none() {
         list.push("Фото актёров «с провайдера» требуют общедоступного адреса (KP_PUBLIC_URL); пока его нет, фото идут через сервис картинок.".to_string());
     }
+    if st.tmdb.as_ref().is_some_and(|t| t.key_rejected()) {
+        list.push(TMDB_KEY_REJECTED.to_string());
+    }
     // непишущаяся папка данных важнее всего остального: без неё ничего не сохраняется
     if let Some(text) = &st.cfg.data_dir_warning {
         list.insert(0, text.clone());
@@ -147,8 +152,8 @@ pub async fn overview(State(st): State<AppState>, Query(q): Query<Vec<(String, S
         "benchedForSec": key.benched_for.map(|d| d.as_secs().max(1)),
     })];
     // обход папки кэша — на потоке для блокирующей работы, а не на том, что обслуживает сеть
-    let kp_handle = st.kp.clone();
-    let cache = tokio::task::spawn_blocking(move || kp_handle.cache().stats_remembered()).await.unwrap_or(CacheStats { entries: 0, bytes: 0 });
+    let caches = crate::app::Caches::of(&st);
+    let cache = tokio::task::spawn_blocking(move || caches.stats()).await.unwrap_or(CacheStats { entries: 0, bytes: 0 });
     let recent: Vec<Value> = st
         .journal
         .recent_found(RECENT)

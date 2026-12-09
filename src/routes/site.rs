@@ -112,8 +112,8 @@ pub async fn status(State(st): State<AppState>) -> Json<Value> {
         ("нет ключа".to_string(), String::new(), 0, 0)
     };
     // размер кэша — из запомненного счёта, как у обзора; обход папки идёт на потоке для блокирующей работы
-    let kp = st.kp.clone();
-    let cache_bytes = tokio::task::spawn_blocking(move || kp.cache().stats_remembered().bytes).await.unwrap_or(0);
+    let caches = crate::app::Caches::of(&st);
+    let cache_bytes = tokio::task::spawn_blocking(move || caches.stats().bytes).await.unwrap_or(0);
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "key": key,

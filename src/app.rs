@@ -14,7 +14,10 @@ use crate::journal::Journal;
 use crate::kp::client::KpClient;
 use crate::routes::api::{check, journal, overview, settings};
 use crate::routes::{auth, img, movie, site, tv};
+use crate::face::FaceFinder;
+use crate::kp::cache::{CacheStats, DiskCache};
 use crate::settings::SettingsStore;
+use crate::tmdb::TmdbClient;
 
 /// Срок на всю работу обработчика провайдера: Plex ждёт ответа около 90 с.
 pub const DEADLINE: Duration = Duration::from_secs(60);
@@ -44,6 +47,45 @@ pub struct AppState {
     pub auth: Arc<Auth>,
     /// Предупреждения, собранные при запуске (страница показывает их в обзоре).
     pub startup_warnings: Arc<Vec<String>>,
+    /// Фото людей из TMDB; `None` — ключа TMDB нет: фото только с Кинопоиска, в TMDB и Викиданные запросов нет.
+    pub tmdb: Option<Arc<TmdbClient>>,
+    /// Поиск лиц на фото актёров; `None` — обрезки по лицу нет (в тестах — пока её не попросили).
+    pub faces: Option<Arc<FaceFinder>>,
+}
+
+/// Кэши на диске разом: ответы Кинопоиска, ответы TMDB и найденные лица (двух последних может не быть).
+/// Обход папок — работа с диском: вызывать из `spawn_blocking`.
+#[derive(Clone)]
+pub struct Caches {
+    kp: Arc<KpClient>,
+    tmdb: Option<Arc<TmdbClient>>,
+    faces: Option<Arc<FaceFinder>>,
+}
+
+impl Caches {
+    pub fn of(st: &AppState) -> Self {
+        Caches { kp: st.kp.clone(), tmdb: st.tmdb.clone(), faces: st.faces.clone() }
+    }
+
+    fn all(&self) -> impl Iterator<Item = &DiskCache> {
+        std::iter::once(self.kp.cache()).chain(self.tmdb.as_deref().map(TmdbClient::cache)).chain(self.faces.as_deref().map(FaceFinder::cache))
+    }
+
+    /// Записей и байтов во всех вместе; каждый считается не чаще раза в 30 с.
+    pub fn stats(&self) -> CacheStats {
+        self.all().map(DiskCache::stats_remembered).fold(CacheStats { entries: 0, bytes: 0 }, |a, s| CacheStats { entries: a.entries + s.entries, bytes: a.bytes + s.bytes })
+    }
+
+    /// Очищает все; первая ошибка — в ответе (остальные кэши всё равно очищаются).
+    pub fn clear(&self) -> std::io::Result<()> {
+        let mut first = Ok(());
+        for cache in self.all() {
+            if let (Err(e), Ok(())) = (cache.clear(), &first) {
+                first = Err(e);
+            }
+        }
+        first
+    }
 }
 
 /// Сколько фото обрабатывается одновременно.

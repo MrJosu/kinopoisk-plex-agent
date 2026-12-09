@@ -130,11 +130,25 @@
               <div>Фото актёров<div class="faint small" id="src-personPhotos"></div></div>
               <div class="ctl">
                 <select class="select" id="c-personPhotos" aria-label="Фото актёров">
-                  <option value="proxy">Уменьшенные, через wsrv.nl</option><option value="own">С адреса провайдера</option><option value="original">Как на Кинопоиске</option>
+                  <option value="proxy">Лицо крупнее, через wsrv.nl</option><option value="full">Портрет целиком, через wsrv.nl</option><option value="own">С адреса провайдера</option><option value="original">Как на Кинопоиске</option>
                 </select></div>
             </div>
-            <div class="faint small note" id="note-personPhotos" hidden>Выбрано «с провайдера», но общедоступного адреса нет — фото идут через сервис картинок. <button class="link" type="button" id="photos-proxy">Сохранить «уменьшенные»</button></div>
+            <div class="faint small note" id="note-personPhotos" hidden>Выбрано «с провайдера», но общедоступного адреса нет — фото идут через сервис картинок. <button class="link" type="button" id="photos-proxy">Сохранить «лицо крупнее»</button></div>
             <div class="msg" id="flash-personPhotos" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Обрезка по лицу<div class="faint small">Агент находит лицо на фото и просит wsrv.nl вырезать его целиком. Действует в режиме „Лицо крупнее“; при первом обновлении карточки часть фото может остаться прежней.</div><div class="faint small" id="src-faceCrop"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-faceCrop" aria-label="Обрезка по лицу"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-faceCrop" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Фото из TMDB, где они есть<div class="faint small" id="hint-tmdbPhotos">Крупнее и лучше кадрированы. Если в TMDB фото нет — берётся с Кинопоиска.</div><div class="faint small" id="src-tmdbPhotos"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-tmdbPhotos" aria-label="Фото из TMDB, где они есть"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-tmdbPhotos" role="status"></div>
           </div>
           <div class="item">
             <div class="line">
@@ -176,9 +190,9 @@
       </div>
 
       <div class="panel set">
-        <div><h2>Кэш</h2><p>Ответы Кинопоиска, которые провайдер запомнил.</p></div>
+        <div><h2>Кэш</h2><p>Ответы Кинопоиска и TMDB и найденные на фото лица, которые провайдер запомнил.</p></div>
         <div>
-          <div class="line"><div id="st-cache">Кэш Кинопоиска</div><div class="ctl"><span id="cache-ask" hidden>Очистить кэш? <button class="btn" type="button" id="cache-yes">Да, очистить</button> <button class="btn quiet" type="button" id="cache-no">Отмена</button></span><button class="btn" type="button" id="cache-clear">Очистить кэш</button></div></div>
+          <div class="line"><div id="st-cache">Кэш</div><div class="ctl"><span id="cache-ask" hidden>Очистить кэш? <button class="btn" type="button" id="cache-yes">Да, очистить</button> <button class="btn quiet" type="button" id="cache-no">Отмена</button></span><button class="btn" type="button" id="cache-clear">Очистить кэш</button></div></div>
           <div class="msg" id="cache-msg" role="status"></div>
         </div>
       </div>

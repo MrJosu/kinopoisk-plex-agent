@@ -13,8 +13,8 @@ use serde_json::{Map, Value};
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, unavailable, via_text,
-    within, CardError, Outcome, Parts,
+    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, people_photos, unavailable,
+    via_text, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
 use crate::journal::Kind as What;
@@ -421,7 +421,12 @@ async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bo
         Ok(l) => l,
         Err(e) => return fail(st, what, key, t0, &e),
     };
-    let (film, seasons, opt) = (&loaded.film.value, Some(&loaded.seasons), options(st));
+    let mut opt = options(st);
+    // фото людей из TMDB и лица на них — только у карточки сериала: у сезона и серии людей нет
+    if matches!(tk, TvKey::Show(_)) {
+        people_photos(st, &loaded.film.value, &loaded.staff, &mut opt).await;
+    }
+    let (film, seasons) = (&loaded.film.value, Some(&loaded.seasons));
     let (item, shown, show) = match tk {
         TvKey::Show(_) => {
             let m = loaded.show(&opt, with_children);
