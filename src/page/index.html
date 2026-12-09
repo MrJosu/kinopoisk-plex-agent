@@ -152,6 +152,20 @@
           </div>
           <div class="item">
             <div class="line">
+              <div>Фоны и обложки из TMDB<div class="faint small" id="hint-tmdbArt">Когда на Кинопоиске нет фона или обложки, они берутся из TMDB.</div><div class="faint small" id="src-tmdbArt"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-tmdbArt" aria-label="Фоны и обложки из TMDB"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-tmdbArt" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Кадр вместо фона<div class="faint small">Если фона нет нигде, ставится первый кадр с Кинопоиска. Стоит один запрос к Кинопоиску на такую карточку.</div><div class="faint small" id="src-kpStills"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-kpStills" aria-label="Кадр вместо фона"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-kpStills" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
               <div>Точная дата выхода<div class="faint small">Выключите, чтобы тратить меньше запросов: один из трёх на фильм. В карточке фильма останется только год; у сериала дата берётся из списка серий</div><div class="faint small" id="src-exactDates"></div></div>
               <div class="ctl"><label class="sw"><input type="checkbox" id="c-exactDates" aria-label="Точная дата выхода"><span class="track"></span></label></div>
             </div>

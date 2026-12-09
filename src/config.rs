@@ -79,6 +79,9 @@ pub const DEFAULT_TMDB_BASE: &str = "https://api.themoviedb.org/3";
 pub const DEFAULT_WIKIDATA_URL: &str = "https://query.wikidata.org/sparql";
 /// Начало адреса фото TMDB: к нему дописывается `profile_path` (`/abc.jpg`); h632 — портрет высотой 632 точки.
 pub const TMDB_IMAGE_BASE: &str = "https://image.tmdb.org/t/p/h632";
+/// Фон и обложка названия из TMDB: к началу дописываются `backdrop_path` и `poster_path`.
+pub const TMDB_BACKDROP_BASE: &str = "https://image.tmdb.org/t/p/w1280";
+pub const TMDB_POSTER_BASE: &str = "https://image.tmdb.org/t/p/w780";
 /// Шаблон сервиса картинок для фото TMDB: квадрат 400×400, лицо у верхнего края. Портрет TMDB свободнее, чем у
 /// Кинопоиска, поэтому его не вписывают с полями, а обрезают сверху вниз.
 pub const TMDB_IMAGE_PROXY: &str = "https://wsrv.nl/?url={url}&w=400&h=460&fit=cover&a=top&output=jpg&q=85";

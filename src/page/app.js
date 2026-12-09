@@ -975,10 +975,13 @@
     return row;
   }
 
-  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'faceCrop', 'exactDates', 'tmdbPhotos'];
+  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'faceCrop', 'exactDates', 'tmdbPhotos', 'tmdbArt', 'kpStills'];
   var currentCards = null;
   var TMDB_HINT = 'Крупнее и лучше кадрированы. Если в TMDB фото нет — берётся с Кинопоиска.';
   var TMDB_NO_KEY = 'Нужен бесплатный ключ TMDB: переменная KP_TMDB_KEY в настройках контейнера.';
+  var TMDB_ART_HINT = 'Когда на Кинопоиске нет фона или обложки, они берутся из TMDB.';
+  // настройки без переменной контейнера: без значения со страницы действует «включено»
+  var NO_ENV = ['tmdbPhotos', 'faceCrop', 'tmdbArt', 'kpStills'];
 
   function applyCards(cards) {
     currentCards = cards;
@@ -988,6 +991,10 @@
     $('c-tmdbPhotos').disabled = !cards.tmdbAvailable;
     $('c-tmdbPhotos').checked = !!cards.tmdbAvailable && !!cards.tmdbPhotos;
     fill($('hint-tmdbPhotos'), cards.tmdbAvailable ? TMDB_HINT : TMDB_NO_KEY);
+    $('c-tmdbArt').disabled = !cards.tmdbAvailable;
+    $('c-tmdbArt').checked = !!cards.tmdbAvailable && !!cards.tmdbArt;
+    fill($('hint-tmdbArt'), cards.tmdbAvailable ? TMDB_ART_HINT : TMDB_NO_KEY);
+    $('c-kpStills').checked = !!cards.kpStills;
     // обрезка по лицу — только в режиме «лицо крупнее» со встроенным шаблоном сервиса картинок
     $('c-faceCrop').disabled = !cards.faceCropAvailable;
     $('c-faceCrop').checked = !!cards.faceCropAvailable && !!cards.faceCrop;
@@ -1003,8 +1010,7 @@
     $('note-personPhotos').hidden = !ownOff;
     CARD_FIELDS.forEach(function (f) {
       var box = $('src-' + f);
-      // у «Фото из TMDB» и «Обрезки по лицу» переменной контейнера нет: без значения со страницы действует «включено»
-      var noEnv = f === 'tmdbPhotos' || f === 'faceCrop';
+      var noEnv = NO_ENV.indexOf(f) >= 0;
       if (cards.fromPage && cards.fromPage[f]) {
         fill(box, 'Задано здесь · ', h('button', { class: 'link', type: 'button', onclick: function () { saveCard(f, null); } }, noEnv ? 'Вернуть по умолчанию' : 'Вернуть как в контейнере'));
       } else {
@@ -1098,6 +1104,8 @@
     $('c-exactDates').addEventListener('change', function (ev) { saveCard('exactDates', ev.target.checked); });
     $('c-tmdbPhotos').addEventListener('change', function (ev) { saveCard('tmdbPhotos', ev.target.checked); });
     $('c-faceCrop').addEventListener('change', function (ev) { saveCard('faceCrop', ev.target.checked); });
+    $('c-tmdbArt').addEventListener('change', function (ev) { saveCard('tmdbArt', ev.target.checked); });
+    $('c-kpStills').addEventListener('change', function (ev) { saveCard('kpStills', ev.target.checked); });
     onSeg($('c-foreignOriginal'), function (v) {
       setSeg($('c-foreignOriginal'), v);
       saveCard('foreignOriginal', v === 'true');

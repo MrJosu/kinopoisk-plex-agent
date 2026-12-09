@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -16,9 +16,10 @@ use crate::journal::{Class, Entry, Kind as What, Naming};
 use crate::kp::client::{Fetched, ImageKind, KpError};
 use crate::kp::model::{ImageItem, SearchFilm};
 use crate::map::images::{good_url, movie_images};
-use crate::map::{face_sources, shown_staff, MapOptions, PersonThumbs};
+use crate::face::Crop;
+use crate::map::{face_sources, shown_staff, CardArt, MapOptions, PersonThumbs};
 use crate::kp::model::{Film, StaffEntry};
-use crate::tmdb::PersonRef;
+use crate::tmdb::{PersonRef, TitleArt, TitleKind, TitleRef};
 use crate::matching::{find, find_by_title, Kind, MatchHint, MatchResult, Via};
 use crate::plex::types::{container, Image, Metadata};
 
@@ -73,20 +74,82 @@ pub(crate) fn face_crop_possible(st: &AppState) -> bool {
     st.faces.is_some() && matches!(options(st).person_photos, PersonThumbs::Proxy(t) if t == crate::config::DEFAULT_IMAGE_PROXY)
 }
 
-/// Фото людей для карточки фильма или сериала (Plex; «Проверка» их не ищет): сначала фото TMDB, затем прямоугольники
-/// лиц на фото первых актёров (TMDB, где оно есть, иначе Кинопоиск). Вместе — не дольше общего срока поиска лиц (5 с)
-/// от начала; что не успело, Plex получит при следующем обновлении карточки (из кэша).
-pub(crate) async fn people_photos(st: &AppState, film: &Film, staff: &[StaffEntry], opt: &mut MapOptions) {
-    let started = Instant::now();
-    opt.tmdb_photos = tmdb_photos(st, film, staff).await;
-    let Some(faces) = &st.faces else { return };
+/// Фото людей: сначала фото TMDB, затем прямоугольники лиц на фото первых актёров (TMDB, где оно есть, иначе
+/// Кинопоиск). Вместе — не дольше общего срока поиска лиц (5 с) от `started`.
+async fn people_photos(st: &AppState, film: &Film, staff: &[StaffEntry], started: Instant) -> (HashMap<i64, String>, HashMap<String, Crop>) {
+    let tmdb = tmdb_photos(st, film, staff).await;
+    let Some(faces) = &st.faces else { return (tmdb, HashMap::new()) };
     if !face_crop_possible(st) || !st.settings.effective(&st.cfg).face_crop {
-        return;
+        return (tmdb, HashMap::new());
     }
-    let urls = face_sources(staff, &opt.tmdb_photos);
-    if !urls.is_empty() {
-        opt.face_crops = faces.crops_for_card(film.kinopoisk_id, urls, started).await;
+    let urls = face_sources(staff, &tmdb);
+    let crops = if urls.is_empty() { HashMap::new() } else { faces.crops_for_card(film.kinopoisk_id, urls, started).await };
+    (tmdb, crops)
+}
+
+/// Сколько карточка ждёт фон и обложку на замену (вместе с фото людей — тот же общий срок).
+const ART_BUDGET: Duration = crate::face::BUDGET;
+
+/// Что Кинопоиск знает о названии — для поиска его на TMDB.
+fn title_ref(film: &Film, kind: TitleKind) -> TitleRef {
+    let text = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    TitleRef {
+        kp_id: film.kinopoisk_id,
+        imdb: text(&film.imdb_id).filter(|i| i.starts_with("tt")),
+        title_ru: text(&film.name_ru),
+        title_original: text(&film.name_original).or_else(|| text(&film.name_en)),
+        year: match kind {
+            TitleKind::Movie => crate::map::dates::known_year(film.year),
+            TitleKind::Tv => crate::map::tv::show_year(film),
+        },
     }
+}
+
+/// Замены обложки и фона. Фон: обложка-фон Кинопоиска есть — ничего не ищем; иначе фон TMDB; иначе первый кадр
+/// Кинопоиска (один запрос к Кинопоиску, ответ — из его кэша). Обложка: только с ключом TMDB и включёнными «Фонами
+/// и обложками из TMDB» — обложка Кинопоиска проверяется один раз (заглушка или нет), заглушка заменяется обложкой
+/// TMDB, если она есть. Сбой любого шага — замены нет.
+async fn card_art(st: &AppState, kind: TitleKind, film: &Film) -> CardArt {
+    let eff = st.settings.effective(&st.cfg);
+    let tmdb = st.tmdb.as_ref().filter(|_| eff.tmdb_art);
+    let has_cover = good_url(film.cover_url.as_deref()).is_some();
+    let placeholder = match (tmdb, good_url(film.poster_url.as_deref())) {
+        (Some(tmdb), Some(url)) => !tmdb.poster_is_real(film.kinopoisk_id, url).await,
+        _ => false,
+    };
+    let found = match tmdb {
+        Some(tmdb) if !has_cover || placeholder => tmdb.title_art(kind, &title_ref(film, kind)).await.unwrap_or_default(),
+        _ => TitleArt::default(),
+    };
+    let mut art = CardArt::default();
+    if placeholder {
+        art.poster = found.poster.map(|p| format!("{}{p}", crate::config::TMDB_POSTER_BASE));
+    }
+    if !has_cover {
+        art.background = found.backdrop.map(|p| format!("{}{p}", crate::config::TMDB_BACKDROP_BASE));
+        if art.background.is_none() && eff.kp_stills {
+            if let Ok(stills) = st.kp.images(film.kinopoisk_id, ImageKind::Still).await {
+                art.background = stills.value.iter().find_map(|i| good_url(i.image_url.as_deref())).map(str::to_string);
+            }
+        }
+    }
+    art
+}
+
+/// Всё, что карточка фильма или сериала для Plex берёт помимо Кинопоиска («Проверка» этого не ищет): фото людей
+/// (TMDB и лица) и замены обложки и фона — одновременно, не дольше общего срока (5 с). Замены ищутся отдельной
+/// задачей: не дождались — она доделывает работу и наполняет кэши, а карточка в этот раз остаётся без замен.
+pub(crate) async fn card_extras(st: &AppState, kind: TitleKind, film: &Film, staff: &[StaffEntry], opt: &mut MapOptions) {
+    let started = Instant::now();
+    let art = {
+        let (st, film) = (st.clone(), film.clone());
+        tokio::spawn(async move { card_art(&st, kind, &film).await })
+    };
+    let art = async { tokio::time::timeout(ART_BUDGET, art).await.ok().and_then(Result::ok).unwrap_or_default() };
+    let ((tmdb, crops), art) = tokio::join!(people_photos(st, film, staff, started), art);
+    opt.tmdb_photos = tmdb;
+    opt.face_crops = crops;
+    opt.art = art;
 }
 
 /// Итог запроса для журнала: класс, текст и то, что известно о найденном.
@@ -461,7 +524,8 @@ impl Parts {
 // ---- картинки ----
 
 /// Картинки фильма или сериала: карточка и списки картинок одновременно (`posters_only` — только постеры).
-/// Не ответивший список пропускается. Успех: (картинки, всё из кэша, что не получилось — словами или пусто).
+/// Не ответивший список пропускается. `tmdb` — фильм или сериал (не сезон): тогда после картинок Кинопоиска идут
+/// обложка и фон TMDB, если они известны. Успех: (картинки, всё из кэша, что не получилось — словами или пусто).
 pub(crate) async fn load_images(
     st: &AppState,
     what: What,
@@ -469,6 +533,7 @@ pub(crate) async fn load_images(
     t0: Instant,
     id: i64,
     posters_only: bool,
+    tmdb: Option<TitleKind>,
 ) -> Result<(Vec<Image>, bool, String), Response> {
     // номера на Кинопоиске нет, и это помнится: списки картинок не спрашиваем
     if st.kp.known_missing(id) {
@@ -505,6 +570,18 @@ pub(crate) async fn load_images(
         }
     };
     let (posters, wallpapers, fan_art, stills) = (take("постеры", p), take("обои", w), take("фан-арт", f), take("кадры", s));
-    let imgs = movie_images(&film.value, &posters, &wallpapers, &fan_art, &stills);
+    let mut imgs = movie_images(&film.value, &posters, &wallpapers, &fan_art, &stills);
+    if let Some(kind) = tmdb {
+        imgs.extend(tmdb_images(st, kind, &film.value).await.into_iter().filter(|i| !imgs.iter().any(|have| have.url == i.url)).collect::<Vec<_>>());
+    }
     Ok((imgs, from_cache, missing.join("; ")))
+}
+
+/// Обложка и фон названия на TMDB для выбора в Plex: только с ключом TMDB и включёнными «Фонами и обложками из TMDB»,
+/// из кэша или поиском — не дольше общего срока.
+async fn tmdb_images(st: &AppState, kind: TitleKind, film: &Film) -> Vec<Image> {
+    let Some(tmdb) = st.tmdb.as_ref().filter(|_| st.settings.effective(&st.cfg).tmdb_art) else { return Vec::new() };
+    let art = tokio::time::timeout(ART_BUDGET, tmdb.title_art(kind, &title_ref(film, kind))).await.ok().flatten().unwrap_or_default();
+    let image = |kind: &str, base: &str, path: Option<String>| path.map(|p| Image { r#type: kind.into(), url: format!("{base}{p}") });
+    [image("coverPoster", crate::config::TMDB_POSTER_BASE, art.poster), image("background", crate::config::TMDB_BACKDROP_BASE, art.backdrop)].into_iter().flatten().collect()
 }

@@ -35,6 +35,12 @@ pub struct Cards {
     /// «Обрезка по лицу»; переменной окружения для неё нет, по умолчанию включено.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub face_crop: Option<bool>,
+    /// «Фоны и обложки из TMDB»; переменной окружения нет, по умолчанию включено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmdb_art: Option<bool>,
+    /// «Кадр вместо фона»; переменной окружения нет, по умолчанию включено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kp_stills: Option<bool>,
 }
 
 /// Пользователь страницы и хеш его пароля.
@@ -98,6 +104,10 @@ pub struct Effective {
     pub tmdb_photos: bool,
     /// Обрезать фото актёров по лицу (действует только в режиме «лицо крупнее» со встроенным шаблоном).
     pub face_crop: bool,
+    /// Брать фон и обложку из TMDB, когда на Кинопоиске их нет (действует, только если задан ключ TMDB).
+    pub tmdb_art: bool,
+    /// Ставить первый кадр Кинопоиска, когда фона нет нигде.
+    pub kp_stills: bool,
 }
 
 impl fmt::Debug for Effective {
@@ -111,6 +121,8 @@ impl fmt::Debug for Effective {
             .field("exact_dates", &self.exact_dates)
             .field("tmdb_photos", &self.tmdb_photos)
             .field("face_crop", &self.face_crop)
+            .field("tmdb_art", &self.tmdb_art)
+            .field("kp_stills", &self.kp_stills)
             .finish()
     }
 }
@@ -232,6 +244,8 @@ impl SettingsStore {
             exact_dates: s.cards.exact_dates.unwrap_or(cfg.exact_dates),
             tmdb_photos: s.cards.tmdb_photos.unwrap_or(true),
             face_crop: s.cards.face_crop.unwrap_or(true),
+            tmdb_art: s.cards.tmdb_art.unwrap_or(true),
+            kp_stills: s.cards.kp_stills.unwrap_or(true),
         }
     }
 }

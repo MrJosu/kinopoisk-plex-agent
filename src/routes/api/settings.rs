@@ -66,6 +66,8 @@ fn cards_json(st: &AppState) -> Value {
         "exactDates": eff.exact_dates,
         "tmdbPhotos": eff.tmdb_photos,
         "faceCrop": eff.face_crop,
+        "tmdbArt": eff.tmdb_art,
+        "kpStills": eff.kp_stills,
         // «с провайдера» можно выбрать только при общедоступном адресе (так же отказывает и POST)
         "ownPhotosAvailable": st.cfg.public_url.is_some(),
         // фото из TMDB действуют только с ключом TMDB (KP_TMDB_KEY)
@@ -79,6 +81,8 @@ fn cards_json(st: &AppState) -> Value {
             "exactDates": page.exact_dates.is_some(),
             "tmdbPhotos": page.tmdb_photos.is_some(),
             "faceCrop": page.face_crop.is_some(),
+            "tmdbArt": page.tmdb_art.is_some(),
+            "kpStills": page.kp_stills.is_some(),
         },
     })
 }
@@ -201,9 +205,9 @@ fn apply<T>(target: &mut Option<T>, change: Change<T>) {
 }
 
 pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<String, Value>>) -> Response {
-    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates" | "tmdbPhotos" | "faceCrop")) {
+    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates" | "tmdbPhotos" | "faceCrop" | "tmdbArt" | "kpStills")) {
         let shown: String = unknown.chars().take(40).collect();
-        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos, exactDates, tmdbPhotos и faceCrop"));
+        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos, exactDates, tmdbPhotos, faceCrop, tmdbArt и kpStills"));
     }
     let ratings = match flag(&body, "summaryRatings") {
         Ok(c) => c,
@@ -224,6 +228,15 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
     };
     // в другом режиме фото настройка тоже сохраняется: подействует, когда вернётся «лицо крупнее»
     let face = match flag(&body, "faceCrop") {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    // как и «Фото из TMDB»: без ключа TMDB настройка сохраняется, но не действует
+    let tmdb_art = match flag(&body, "tmdbArt") {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
+    let stills = match flag(&body, "kpStills") {
         Ok(c) => c,
         Err(r) => return r,
     };
@@ -249,6 +262,8 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
         apply(&mut s.cards.exact_dates, exact);
         apply(&mut s.cards.tmdb_photos, tmdb);
         apply(&mut s.cards.face_crop, face);
+        apply(&mut s.cards.tmdb_art, tmdb_art);
+        apply(&mut s.cards.kp_stills, stills);
     });
     if let Err(text) = saved {
         return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{text}. Настройка действует до перезапуска программы"));

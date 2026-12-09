@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, people_photos, unavailable,
+    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, card_extras, unavailable,
     via_text, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
@@ -22,6 +22,7 @@ use crate::kp::client::{Fetched, KpError};
 use crate::kp::model::{Distribution, Film, SearchFilm, Seasons, StaffEntry};
 use crate::map::tv::{episode_item, season_episodes, season_item, season_numbers, seasons_give_date, show_age_reference, show_metadata, show_seasons};
 use crate::map::{display_title, MapOptions};
+use crate::tmdb::TitleKind;
 use crate::matching::{episode_name_problem, id_from_own_guid, Kind, MatchHint, NameProblem, VIDEO_EXT};
 use crate::plex::ids::{children_path, parse_tv_key, MAX_KEY_NUMBER, tv_guid, tv_key, tv_provider, TvKey, TV_PROVIDER};
 use crate::plex::types::{container, images_container, Children, MediaContainer, MediaContainerWrap, Metadata};
@@ -422,9 +423,9 @@ async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bo
         Err(e) => return fail(st, what, key, t0, &e),
     };
     let mut opt = options(st);
-    // фото людей из TMDB и лица на них — только у карточки сериала: у сезона и серии людей нет
+    // фото людей из TMDB, лица на них и замены обложки и фона — только у карточки сериала
     if matches!(tk, TvKey::Show(_)) {
-        people_photos(st, &loaded.film.value, &loaded.staff, &mut opt).await;
+        card_extras(st, TitleKind::Tv, &loaded.film.value, &loaded.staff, &mut opt).await;
     }
     let (film, seasons) = (&loaded.film.value, Some(&loaded.seasons));
     let (item, shown, show) = match tk {
@@ -519,7 +520,7 @@ async fn images_answer(st: &AppState, key: &str, t0: Instant) -> Response {
         return Json(images_container(TV_PROVIDER, Vec::new())).into_response();
     }
     let posters_only = matches!(tk, TvKey::Season(..));
-    let (mut imgs, from_cache, missing) = match load_images(st, What::Images, key, t0, show_id(&tk), posters_only).await {
+    let (mut imgs, from_cache, missing) = match load_images(st, What::Images, key, t0, show_id(&tk), posters_only, (!posters_only).then_some(TitleKind::Tv)).await {
         Ok(x) => x,
         Err(r) => return r,
     };

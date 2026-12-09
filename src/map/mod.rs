@@ -13,7 +13,7 @@ use crate::kp::model::{Distribution, Film, StaffEntry};
 use crate::kp::text::norm;
 use crate::plex::ids::{item_path, movie_guid, movie_key};
 use crate::person_photo::{person_photo_id, proxied};
-use crate::plex::types::{GuidRef, Metadata, Person, Rating, Tag};
+use crate::plex::types::{GuidRef, Image, Metadata, Person, Rating, Tag};
 
 const MAX_ACTORS: usize = 50;
 const IMDB_IMAGE: &str = "imdb://image.rating";
@@ -49,6 +49,30 @@ pub struct MapOptions {
     /// Прямоугольники вокруг лиц: исходное фото (`face_sources`) → прямоугольник. Действуют только у первых
     /// `FACE_ACTORS` актёров и только через сервис картинок по умолчанию («лицо крупнее»).
     pub face_crops: HashMap<String, Crop>,
+    /// Замены обложки и фона карточки (из TMDB или кадр Кинопоиска), когда своих у Кинопоиска нет.
+    pub art: CardArt,
+}
+
+/// Замены картинок карточки: адрес обложки вместо заглушки Кинопоиска и адрес фона, когда у Кинопоиска фона нет.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardArt {
+    pub poster: Option<String>,
+    pub background: Option<String>,
+}
+
+/// Картинки карточки: те, что дал Кинопоиск, и замены. Обложка-замена встаёт вместо обложек Кинопоиска (там заглушка),
+/// фон-замена — только если фона нет. `thumb` и `art` карточки берутся отсюда же, поэтому совпадают со списком.
+fn card_images(film: &Film, art: &CardArt) -> Vec<Image> {
+    let mut imgs = images::movie_images(film, &[], &[], &[], &[]);
+    if let Some(url) = &art.poster {
+        imgs.retain(|i| i.r#type != "coverPoster");
+        imgs.insert(0, Image { r#type: "coverPoster".into(), url: url.clone() });
+    }
+    if let (Some(url), false) = (&art.background, imgs.iter().any(|i| i.r#type == "background")) {
+        let at = imgs.iter().position(|i| i.r#type == "clearLogo").unwrap_or(imgs.len());
+        imgs.insert(at, Image { r#type: "background".into(), url: url.clone() });
+    }
+    imgs
 }
 
 /// Страны, снятое в которых считаем «русским» контентом.
@@ -246,7 +270,7 @@ fn people(staff: &[StaffEntry], keys: &[&str], max: usize, numbered: bool, opt: 
 /// Всё, что фильм и сериал описывают одинаково; видом, ключами, годом и датой занимается вызывающий.
 pub(crate) fn card(film: &Film, staff: &[StaffEntry], opt: &MapOptions) -> Metadata {
     let (title, original_title) = display_title(film, opt);
-    let imgs = images::movie_images(film, &[], &[], &[], &[]);
+    let imgs = card_images(film, &opt.art);
     let first = |t: &str| imgs.iter().find(|i| i.r#type == t).map(|i| i.url.clone());
     let imdb = film.rating_imdb.filter(|r| *r > 0.0);
     let tags = |v: Vec<String>| v.into_iter().map(|tag| Tag { tag }).collect::<Vec<_>>();

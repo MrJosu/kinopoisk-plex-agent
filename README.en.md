@@ -78,7 +78,7 @@ The data comes from [Kinopoisk API Unofficial](https://kinopoiskapiunofficial.te
 
 How requests are spent:
 
-- a movie takes 3 requests on the first scan, and a series usually takes 3 as well (4 if its first episode has no date), when the name carries the Kinopoisk number;
+- a movie takes 3 requests on the first scan, and a series usually takes 3 as well (4 if its first episode has no date), when the name carries the Kinopoisk number; a title without a background takes 1 more for a still («Кадр вместо фона») if TMDB has no background either;
 - if there is no number and the provider searches by title, 1–2 more requests are added for a movie and up to 3 for a series (the search and, if it did not settle the matter, the list of the best-known titles with that name; for a Latin title that looks like transliteration there are more: one per spelling variant);
 - a repeated scan takes none: the answers are in the cache;
 - how long things are kept: the card and the dates — 7 days for a fresh title and 30 days for one released more than 4 months ago; the cast — 30 and 180 days; seasons — 2 days for an airing series and 90 days for a finished one; the answer "no such id" and search results — 7 days;
@@ -202,6 +202,10 @@ Kinopoisk gives only tight, small portraits. TMDB has bigger and more loosely fr
 - A person is looked up in the cast and crew of the movie or series on TMDB (by the IMDb number from the Kinopoisk card and by name), and whoever is not there, through Wikidata (by the person's Kinopoisk number). The answers are remembered in the `tmdb` folder: a found photo for half a year, "no photo" for a month.
 - The card waits for TMDB no longer than 4 seconds. If TMDB is too slow, Plex gets the Kinopoisk photos, the lookup finishes on its own, and the next metadata refresh brings the TMDB photos.
 - TMDB is not reachable from Russia: then the photos simply come from Kinopoisk, and after a failed attempt TMDB and Wikidata are not asked for 5 minutes, so that cards do not wait for them. If TMDB does not accept the key, the overview on the web page shows a warning.
+
+### Backgrounds and posters
+
+The card's background is taken in this order: the Kinopoisk cover image; if there is none, the TMDB backdrop (needs a TMDB key); if there is none either, the first Kinopoisk still. Kinopoisk always returns a poster, but for titles without one it is a placeholder: with a TMDB key the provider checks the poster once (and remembers the answer for a month) and replaces a placeholder with the TMDB poster when TMDB has one. When you pick pictures by hand in Plex, the TMDB poster and backdrop are offered after the Kinopoisk ones. The web page has two switches: «Фоны и обложки из TMDB» (Backgrounds and posters from TMDB) and «Кадр вместо фона» (A still instead of a background). A still costs one Kinopoisk request per card without a background (the answer is cached and not spent again).
 
 ## How to update
 

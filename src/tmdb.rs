@@ -35,6 +35,11 @@ const PAUSE: Duration = Duration::from_secs(600);
 const DOWN_PAUSE: Duration = Duration::from_secs(300);
 /// Запросов о людях к TMDB одновременно не больше стольких.
 const PERSON_JOBS: usize = 8;
+/// Картинки названия на TMDB (найдено или точно нет) и проверка обложки Кинопоиска помнятся месяц.
+const TTL_TITLE: i64 = 30 * DAY;
+const TTL_POSTER: i64 = 30 * DAY;
+/// Чтобы отличить настоящую обложку (JPEG) от заглушки, хватает начала файла: больше этого не читаем.
+const POSTER_PEEK: usize = 4096;
 
 /// Человек карточки: номер на Кинопоиске и имена, по которым его ищут в составе на TMDB.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +87,10 @@ pub struct TmdbClient {
     down: Mutex<Option<Instant>>,
     /// Карточки (номер Кинопоиска), для которых поиск уже идёт: второй такой же не начинается, а ждёт первого.
     in_flight: Mutex<HashMap<i64, watch::Receiver<Done>>>,
+    /// Клиент для проверки обложек Кинопоиска: без ключа и заголовков, переадресации разрешены.
+    posters: reqwest::Client,
+    /// Для тестов: откуда на самом деле брать обложку (схема и хост адреса заменяются этим началом).
+    poster_base: Option<String>,
 }
 
 impl fmt::Debug for TmdbClient {
@@ -151,9 +160,25 @@ fn parse_credits(body: &str) -> Option<Vec<Credit>> {
 /// Ответ `/find/{imdb}` → путь к составу: сериал (первый из `tv_results`), иначе фильм (первый из `movie_results`);
 /// TMDB названия не знает — `Some(None)`; ответ не разобрать — `None`.
 fn parse_find(body: &str) -> Option<Option<String>> {
+    Some(parse_found(body)?.map(|t| t.credits))
+}
+
+/// Название, найденное `/find/{imdb}`: путь к его составу и картинки.
+struct FoundTitle {
+    credits: String,
+    art: TitleArt,
+}
+
+/// Ответ `/find/{imdb}` → первое из `tv_results`, иначе первое из `movie_results`; TMDB названия не знает — `Some(None)`;
+/// ответ не разобрать — `None`.
+fn parse_found(body: &str) -> Option<Option<FoundTitle>> {
     #[derive(Deserialize)]
     struct Item {
         id: i64,
+        #[serde(default)]
+        backdrop_path: Option<String>,
+        #[serde(default)]
+        poster_path: Option<String>,
     }
     #[derive(Deserialize)]
     struct Found {
@@ -163,12 +188,99 @@ fn parse_find(body: &str) -> Option<Option<String>> {
         tv_results: Option<Vec<Item>>,
     }
     let f: Found = serde_json::from_str(body).ok()?;
-    let first = |v: Option<Vec<Item>>| v.and_then(|v| v.into_iter().next()).map(|i| i.id).filter(|id| *id > 0);
-    Some(match (first(f.tv_results), first(f.movie_results)) {
-        (Some(tv), _) => Some(format!("/tv/{tv}/aggregate_credits")),
-        (None, Some(movie)) => Some(format!("/movie/{movie}/credits")),
-        (None, None) => None,
-    })
+    let first = |v: Option<Vec<Item>>| v.and_then(|v| v.into_iter().next()).filter(|i| i.id > 0);
+    let (item, credits) = match (first(f.tv_results), first(f.movie_results)) {
+        (Some(tv), _) => {
+            let path = format!("/tv/{}/aggregate_credits", tv.id);
+            (tv, path)
+        }
+        (None, Some(movie)) => {
+            let path = format!("/movie/{}/credits", movie.id);
+            (movie, path)
+        }
+        (None, None) => return Some(None),
+    };
+    Some(Some(FoundTitle { credits, art: TitleArt { backdrop: photo_path(item.backdrop_path), poster: photo_path(item.poster_path) } }))
+}
+
+/// Фильм или сериал: у TMDB это разные поиски.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TitleKind {
+    Movie,
+    Tv,
+}
+
+impl TitleKind {
+    fn word(self) -> &'static str {
+        match self {
+            TitleKind::Movie => "movie",
+            TitleKind::Tv => "tv",
+        }
+    }
+}
+
+/// Картинки названия на TMDB: `backdrop_path` и `poster_path` (`/abc.jpg`); чего нет — `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct TitleArt {
+    pub backdrop: Option<String>,
+    pub poster: Option<String>,
+}
+
+/// Что Кинопоиск знает о названии — для поиска его на TMDB.
+#[derive(Debug, Clone, Default)]
+pub struct TitleRef {
+    pub kp_id: i64,
+    pub imdb: Option<String>,
+    pub title_ru: Option<String>,
+    pub title_original: Option<String>,
+    pub year: Option<i32>,
+}
+
+/// Результат поиска `/search/movie` и `/search/tv`.
+#[derive(Deserialize)]
+struct Hit {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    original_title: Option<String>,
+    #[serde(default)]
+    original_name: Option<String>,
+    #[serde(default)]
+    release_date: Option<String>,
+    #[serde(default)]
+    first_air_date: Option<String>,
+    #[serde(default)]
+    backdrop_path: Option<String>,
+    #[serde(default)]
+    poster_path: Option<String>,
+}
+
+fn parse_search(body: &str) -> Option<Vec<Hit>> {
+    #[derive(Deserialize)]
+    struct Results {
+        #[serde(default)]
+        results: Option<Vec<Hit>>,
+    }
+    Some(serde_json::from_str::<Results>(body).ok()?.results.unwrap_or_default())
+}
+
+/// Подходящий результат поиска: название (русское или оригинальное, после `name_key`) совпало и год выхода — тот же
+/// ±1. Год у нас неизвестен — совпало название, и такой результат ровно один. Подходящих несколько — первый.
+fn pick<'a>(hits: &'a [Hit], titles: &[String], year: Option<i32>) -> Option<&'a Hit> {
+    let named = |h: &&Hit| [&h.title, &h.name, &h.original_title, &h.original_name].into_iter().flatten().any(|t| titles.contains(&name_key(t)));
+    let hit_year = |h: &Hit| h.release_date.as_deref().or(h.first_air_date.as_deref()).and_then(|d| d.get(..4)).and_then(|y| y.parse::<i32>().ok());
+    match year {
+        Some(y) => hits.iter().filter(named).find(|h| hit_year(h).is_some_and(|hy| (hy - y).abs() <= 1)),
+        None => {
+            let mut same = hits.iter().filter(named);
+            match (same.next(), same.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        }
+    }
 }
 
 /// Ответ SPARQL Викиданных → номер Кинопоиска → номер TMDB (у человека с несколькими номерами — первый).
@@ -276,7 +388,20 @@ impl TmdbClient {
             rejected: Mutex::new(None),
             down: Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
+            posters: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .connect_timeout(CONNECT_TIMEOUT)
+                .timeout(TOTAL_TIMEOUT)
+                .build()
+                .expect("клиент HTTP для обложек"),
+            poster_base: None,
         }
+    }
+
+    /// Только для тестов: обложки Кинопоиска брать не с их хоста, а с `base` (тот же путь).
+    pub fn with_poster_base(mut self, base: &str) -> Self {
+        self.poster_base = Some(base.trim_end_matches('/').to_string());
+        self
     }
 
     /// Тайм-ауты запросов к TMDB и Викиданным: на подключение и на весь запрос (в работе — 3 и 8 с).
@@ -557,6 +682,96 @@ impl TmdbClient {
         found
     }
 
+    /// Картинки названия из кэша (месяц): `Some` — ответ уже есть (в том числе «картинок нет»), `None` — не знаем.
+    pub fn cached_title_art(&self, kind: TitleKind, kp_id: i64) -> Option<TitleArt> {
+        let body = self.cache.get(&format!("tmdb-title-{}-{kp_id}", kind.word()), TTL_TITLE, now())?;
+        let art: TitleArt = serde_json::from_str(&body).ok()?;
+        Some(TitleArt { backdrop: photo_path(art.backdrop), poster: photo_path(art.poster) })
+    }
+
+    /// Фон и обложка названия на TMDB. Сначала кэш; с номером IMDb — тот же ответ `/find`, что и для людей (первое из
+    /// `tv_results`, иначе из `movie_results`); без номера или если `/find` ничего не нашёл — поиск по русскому названию
+    /// (и году, если он известен) с проверкой названия и года (`pick`). Окончательный ответ (нашлось или точно нет)
+    /// запоминается на месяц; сбой сети, 5xx, 401 и пауза — `None` без записи.
+    pub async fn title_art(&self, kind: TitleKind, t: &TitleRef) -> Option<TitleArt> {
+        if let Some(art) = self.cached_title_art(kind, t.kp_id) {
+            return Some(art);
+        }
+        if self.resting() {
+            return None;
+        }
+        let mut art = None;
+        if let Some(imdb) = t.imdb.as_deref().map(str::trim).filter(|i| imdb_ok(i)) {
+            match self.cached_or_get(&format!("tmdb-find-{imdb}"), &format!("/find/{imdb}"), &[("external_source", "imdb_id")], parse_found).await {
+                Step::Got(Some(Some(found))) => art = Some(found.art),
+                Step::Got(_) => {}
+                Step::Failed | Step::Rejected => return None,
+            }
+        }
+        let art = match art {
+            Some(art) => art,
+            None => self.search_art(kind, t).await?,
+        };
+        let _ = self.cache.put(&format!("tmdb-title-{}-{}", kind.word(), t.kp_id), &serde_json::to_string(&art).unwrap_or_default(), now());
+        Some(art)
+    }
+
+    /// Поиск названия на TMDB по русскому (нет его — по оригинальному) названию и году. Ничего не подошло — пустой ответ.
+    async fn search_art(&self, kind: TitleKind, t: &TitleRef) -> Option<TitleArt> {
+        let clean = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let (ru, original) = (clean(&t.title_ru), clean(&t.title_original));
+        let Some(query) = ru.clone().or_else(|| original.clone()) else { return Some(TitleArt::default()) };
+        let titles: Vec<String> = [ru, original].into_iter().flatten().map(|n| name_key(&n)).filter(|n| !n.is_empty()).collect();
+        let year = t.year.filter(|y| *y > 1800).map(|y| y.to_string());
+        let mut params: Vec<(&str, &str)> = vec![("query", query.as_str()), ("language", "ru-RU")];
+        if let Some(y) = year.as_deref() {
+            params.push((if kind == TitleKind::Tv { "first_air_date_year" } else { "year" }, y));
+        }
+        match self.tmdb(&format!("/search/{}", kind.word()), &params).await {
+            Reply::Body(body) => {
+                let hits = parse_search(&body)?;
+                Some(pick(&hits, &titles, t.year).map_or_else(TitleArt::default, |h| TitleArt {
+                    backdrop: photo_path(h.backdrop_path.clone()),
+                    poster: photo_path(h.poster_path.clone()),
+                }))
+            }
+            Reply::Missing => Some(TitleArt::default()),
+            Reply::Rejected | Reply::Down | Reply::Failed => None,
+        }
+    }
+
+    /// Настоящая ли обложка у названия на Кинопоиске. Для названия без обложки Кинопоиск отдаёт по тому же адресу
+    /// небольшую заглушку PNG, а настоящие обложки — JPEG: смотрим начало файла (не больше 4 КБ). Ответ помнится месяц
+    /// (`poster-ok-<номер>`); не скачалось — считаем настоящей и не запоминаем.
+    pub async fn poster_is_real(&self, kp_id: i64, url: &str) -> bool {
+        let key = format!("poster-ok-{kp_id}");
+        if let Some(real) = self.cache.get(&key, TTL_POSTER, now()).and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok()?["real"].as_bool()) {
+            return real;
+        }
+        let fetch = match &self.poster_base {
+            Some(base) => {
+                let path = url.split_once("://").and_then(|(_, rest)| rest.find('/').map(|i| &rest[i..])).unwrap_or("/");
+                format!("{base}{path}")
+            }
+            None => url.to_string(),
+        };
+        let Ok(mut resp) = self.posters.get(fetch).send().await else { return true };
+        if !resp.status().is_success() {
+            return true;
+        }
+        let mut head = Vec::new();
+        while head.len() < 3 {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => head.extend_from_slice(&chunk[..chunk.len().min(POSTER_PEEK - head.len())]),
+                Ok(None) => break,
+                Err(_) => return true,
+            }
+        }
+        let real = head.starts_with(&[0xFF, 0xD8, 0xFF]);
+        let _ = self.cache.put(&key, &serde_json::json!({ "real": real }).to_string(), now());
+        real
+    }
+
     /// `person_photos` для карточки `card` (номер Кинопоиска) не дольше `budget`. Поиск идёт отдельной задачей: не
     /// дождались — он продолжается и пополняет кэш, а карточка берёт то, что уже в кэше. Пока поиск для этой карточки
     /// идёт, второй не начинается: второй запрос карточки ждёт первого. Всё в кэше или TMDB на паузе (ключ не принят,
@@ -643,6 +858,22 @@ mod tests {
         .unwrap();
         assert_eq!(ids, HashMap::from([(25250, 111)]));
         assert_eq!(parse_sparql("{}"), None);
+    }
+
+    #[test]
+    fn search_hits_need_the_title_and_a_close_year() {
+        let hit = |title: &str, date: &str| serde_json::from_value::<Hit>(serde_json::json!({ "title": title, "release_date": date })).unwrap();
+        let titles = vec![name_key("Брат")];
+        for (date, ok) in [("1996-12-31", true), ("1998-01-01", true), ("1995-12-31", false), ("1999-01-01", false), ("", false)] {
+            assert_eq!(pick(&[hit("Брат", date)], &titles, Some(1997)).is_some(), ok, "{date}");
+        }
+        assert!(pick(&[hit("Брат 2", "1997-01-01")], &titles, Some(1997)).is_none());
+        // года нет — только единственное точное совпадение
+        assert!(pick(&[hit("Брат", "1997-01-01")], &titles, None).is_some());
+        assert!(pick(&[hit("Брат", "1997-01-01"), hit("Брат", "2011-01-01")], &titles, None).is_none());
+        // находка из /find несёт и картинки (пути проверяются)
+        let found = parse_found(r#"{"movie_results":[{"id":5,"backdrop_path":"/b.jpg","poster_path":"bad"}],"tv_results":[]}"#).unwrap().unwrap();
+        assert_eq!((found.credits.as_str(), found.art.backdrop.as_deref(), found.art.poster), ("/movie/5/credits", Some("/b.jpg"), None));
     }
 
     #[test]

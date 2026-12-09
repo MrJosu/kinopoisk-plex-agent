@@ -11,12 +11,13 @@ use serde_json::Value;
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, people_photos, record, within, CardError, Outcome, Parts,
+    load_images, match_hint_text, match_item, options, parse_object, card_extras, record, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
 use crate::journal::Kind as What;
 use crate::kp::client::KpError;
 use crate::kp::model::{Film, SearchFilm};
+use crate::tmdb::TitleKind;
 use crate::map::dates::film_age_reference;
 use crate::map::{display_title, movie_metadata};
 use crate::matching::{Kind, MatchHint};
@@ -108,7 +109,7 @@ pub(crate) struct MovieCard {
     pub(crate) from_cache: bool,
 }
 
-/// `tmdb` — искать фото людей в TMDB и лица на них (карточка для Plex; «Проверка» их не ищет).
+/// `tmdb` — искать фото людей в TMDB, лица на них и замены обложки и фона (карточка для Plex; «Проверка» их не ищет).
 pub(crate) async fn movie_card(st: &AppState, id: i64, tmdb: bool) -> Result<MovieCard, CardError> {
     // номера на Кинопоиске нет, и это помнится: ни людей, ни дат не спрашиваем
     if st.kp.known_missing(id) {
@@ -136,7 +137,7 @@ pub(crate) async fn movie_card(st: &AppState, id: i64, tmdb: bool) -> Result<Mov
     }
     let mut opt = options(st);
     if tmdb {
-        people_photos(st, &film.value, &staff, &mut opt).await;
+        card_extras(st, TitleKind::Movie, &film.value, &staff, &mut opt).await;
     }
     let metadata = movie_metadata(&film.value, &staff, &dist, &opt);
     Ok(MovieCard { metadata, notes, from_cache: parts.from_cache })
@@ -169,7 +170,7 @@ async fn images_answer(st: &AppState, key: &str, t0: Instant) -> Response {
         Ok(id) => id,
         Err(r) => return r,
     };
-    let (imgs, from_cache, missing) = match load_images(st, What::Images, key, t0, id, false).await {
+    let (imgs, from_cache, missing) = match load_images(st, What::Images, key, t0, id, false, Some(TitleKind::Movie)).await {
         Ok(x) => x,
         Err(r) => return r,
     };
