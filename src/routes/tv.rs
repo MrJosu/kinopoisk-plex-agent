@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, card_extras, unavailable,
+    load_images, match_hint_text, match_item, options, parse_object, record, retry_on_dead_path_id, stale_path_via, card_extras, note_substitutes, unavailable, with_substitutes,
     via_text, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
@@ -22,9 +22,10 @@ use crate::kp::client::{Fetched, KpError};
 use crate::kp::model::{Distribution, Film, SearchFilm, Seasons, StaffEntry};
 use crate::map::tv::{episode_item, season_episodes, season_item, season_numbers, seasons_give_date, show_age_reference, show_metadata, show_seasons};
 use crate::map::{display_title, MapOptions};
+use crate::substitutes::{CardSource, TitleType};
 use crate::tmdb::TitleKind;
 use crate::matching::{episode_name_problem, id_from_own_guid, Kind, MatchHint, NameProblem, VIDEO_EXT};
-use crate::plex::ids::{children_path, parse_tv_key, MAX_KEY_NUMBER, tv_guid, tv_key, tv_provider, TvKey, TV_PROVIDER};
+use crate::plex::ids::{children_path, parse_tv_key, Family, MAX_KEY_NUMBER, tv_guid, tv_key, tv_provider, TvKey, TV_PROVIDER};
 use crate::plex::types::{container, images_container, Children, MediaContainer, MediaContainerWrap, Metadata};
 
 const WHAT_MATCH_SHOW: What = What::MatchShow;
@@ -163,7 +164,7 @@ fn empty_answer() -> Response {
 }
 
 /// Страница списка: `offset`, `totalSize` (всего), `size` (в странице).
-fn page_answer(all: Vec<Metadata>, start: usize, size: usize) -> Response {
+pub(super) fn page_answer(all: Vec<Metadata>, start: usize, size: usize) -> Response {
     let total = all.len();
     let page: Vec<Metadata> = all.into_iter().skip(start).take(size).collect();
     let n = |x: usize| u32::try_from(x).unwrap_or(u32::MAX);
@@ -186,7 +187,7 @@ fn param<'a>(q: &'a [(String, String)], name: &str) -> Option<&'a str> {
 }
 
 /// Число страницы: из параметров запроса, иначе из заголовка; не число — `default`.
-fn page_value(q: &[(String, String)], headers: &HeaderMap, name: &str, default: usize) -> usize {
+pub(super) fn page_value(q: &[(String, String)], headers: &HeaderMap, name: &str, default: usize) -> usize {
     let raw = param(q, name).map(str::to_string).or_else(|| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_string));
     raw.and_then(|s| s.trim().parse().ok()).unwrap_or(default)
 }
@@ -268,7 +269,7 @@ impl Loaded {
     }
 }
 
-fn with_notes(mut outcome: String, notes: &[String]) -> String {
+pub(super) fn with_notes(mut outcome: String, notes: &[String]) -> String {
     if !notes.is_empty() {
         outcome.push_str(&format!(": {}", notes.join("; ")));
     }
@@ -351,7 +352,7 @@ async fn part_match(st: &AppState, what_kind: What, hint: &MatchHint, at: Option
         Err(r) => return r,
     };
     let Some((id, via)) = found.best else {
-        return empty(Outcome::not_found("не нашёл"));
+        return tmdb_part(st, what_kind, hint, season, episode, what, t0).await.unwrap_or_else(|| empty(Outcome::not_found("не нашёл")));
     };
     let first = load_with(st, id, false, false).await;
     // номер из пути устарел: ищем по названию и году; для номера из GUID Plex и для введённого руками этого нет
@@ -366,7 +367,11 @@ async fn part_match(st: &AppState, what_kind: What, hint: &MatchHint, at: Option
     let how = replaced.map_or_else(|| via_text(via).to_string(), |(old, new)| stale_path_via(old, new));
     let loaded = match loaded {
         Ok(l) => l,
-        Err(CardError::NoCard(KpError::NotFound | KpError::NoKey)) => return empty(Outcome::not_found(format!("{}: карточки на Кинопоиске нет", tv_key(&TvKey::Show(id)))).id(id)),
+        Err(CardError::NoCard(KpError::NotFound)) => {
+            let none = || empty(Outcome::not_found(format!("{}: карточки на Кинопоиске нет", tv_key(&TvKey::Show(id)))).id(id));
+            return tmdb_part(st, what_kind, hint, season, episode, what, t0).await.unwrap_or_else(none);
+        }
+        Err(CardError::NoCard(KpError::NoKey)) => return empty(Outcome::not_found(format!("{}: карточки на Кинопоиске нет", tv_key(&TvKey::Show(id)))).id(id)),
         Err(e) => {
             record(st, what_kind, what, t0, false, Outcome::error(format!("ошибка: {}", e.text())).id(id));
             return error(e.status(), &e.text());
@@ -402,9 +407,17 @@ async fn part_match(st: &AppState, what_kind: What, hint: &MatchHint, at: Option
     Json(container(TV_PROVIDER, vec![item])).into_response()
 }
 
+/// Сопоставление сезона или серии из TMDB, когда Кинопоиск сериал не нашёл: готовый ответ с записью в журнале.
+async fn tmdb_part(st: &AppState, what_kind: What, hint: &MatchHint, season: u32, episode: Option<u32>, what: &str, t0: Instant) -> Option<Response> {
+    let (item, show, how) = super::tmdb::part_match(st, hint, season, episode).await?;
+    let outcome = Outcome::found(format!("{} «{show}» ({how})", item.rating_key)).title(&show).via(how).tmdb();
+    record(st, what_kind, what, t0, false, outcome);
+    Some(Json(container(TV_PROVIDER, vec![item])).into_response())
+}
+
 pub async fn metadata(State(st): State<AppState>, Path(key): Path<String>, Query(q): Query<Vec<(String, String)>>) -> Response {
     let t0 = Instant::now();
-    let what = match parse_tv_key(&key) {
+    let what = match parse_tv_key(&key).or_else(|| Family::Tmdb.parse_tv_key(&key)) {
         Some(TvKey::Show(_)) | None => WHAT_SHOW,
         Some(TvKey::Season(..)) => WHAT_SEASON,
         Some(TvKey::Episode(..)) => WHAT_EPISODE,
@@ -413,7 +426,15 @@ pub async fn metadata(State(st): State<AppState>, Path(key): Path<String>, Query
     within(&st, what, &key, t0, metadata_answer(&st, what, &key, with_children, t0)).await
 }
 
+/// Ключ карточки из TMDB (`tmdb-…`), если карточки из TMDB сейчас возможны; иначе такой ключ — как неверный, как прежде.
+fn tmdb_key<'a>(st: &'a AppState, key: &str) -> Option<(TvKey, &'a std::sync::Arc<crate::tmdb::TmdbClient>)> {
+    Some((Family::Tmdb.parse_tv_key(key)?, super::tmdb::client(st)?))
+}
+
 async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bool, t0: Instant) -> Response {
+    if let Some((tk, tmdb)) = tmdb_key(st, key) {
+        return super::tmdb::tv_card(st, tmdb, what, key, tk, with_children, t0).await;
+    }
     let tk = match tv_key_of(st, what, key, t0) {
         Ok(k) => k,
         Err(r) => return r,
@@ -428,9 +449,12 @@ async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bo
         card_extras(st, TitleKind::Tv, &loaded.film.value, &loaded.staff, &mut opt).await;
     }
     let (film, seasons) = (&loaded.film.value, Some(&loaded.seasons));
+    let mut subs = None;
     let (item, shown, show) = match tk {
         TvKey::Show(_) => {
             let m = loaded.show(&opt, with_children);
+            let cover = crate::map::images::good_url(film.cover_url.as_deref());
+            subs = note_substitutes(st, &m, TitleType::Show, CardSource::Kinopoisk, cover);
             let title = m.title.clone();
             (m, format!("«{title}»"), title)
         }
@@ -451,7 +475,7 @@ async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bo
             (m, shown, show)
         }
     };
-    let outcome = with_notes(format!("{key} {shown}"), &loaded.notes());
+    let outcome = with_substitutes(with_notes(format!("{key} {shown}"), &loaded.notes()), subs);
     record(st, what, key, t0, loaded.parts.from_cache, Outcome::found(outcome).id(show_id(&tk)).title(&show));
     Json(container(TV_PROVIDER, vec![item])).into_response()
 }
@@ -468,15 +492,22 @@ pub async fn grandchildren(State(st): State<AppState>, Path(key): Path<String>, 
 
 /// `/children` (сезоны сериала или серии сезона) и `/grandchildren` (все серии сериала), постранично.
 async fn list_answer(st: &AppState, what: What, key: &str, q: &[(String, String)], headers: &HeaderMap, grand: bool, t0: Instant) -> Response {
-    let tk = match tv_key_of(st, what, key, t0) {
-        Ok(k) => k,
-        Err(r) => return r,
+    let tmdb = tmdb_key(st, key);
+    let tk = match &tmdb {
+        Some((tk, _)) => tk.clone(),
+        None => match tv_key_of(st, what, key, t0) {
+            Ok(k) => k,
+            Err(r) => return r,
+        },
     };
     // `/children` — у сериала и сезона; `/grandchildren` — только у сериала: прочее — как неверный ключ
     let fits = if grand { matches!(tk, TvKey::Show(_)) } else { !matches!(tk, TvKey::Episode(..)) };
     if !fits {
         record(st, what, key, t0, false, Outcome::error(format!("ошибка: {NO_CHILDREN}")));
         return error(StatusCode::BAD_REQUEST, NO_CHILDREN);
+    }
+    if let Some((_, client)) = tmdb {
+        return super::tmdb::tv_list(st, client, what, key, tk, q, headers, grand, t0).await;
     }
     let loaded = match load(st, show_id(&tk), false).await {
         Ok(l) => l,
@@ -497,9 +528,10 @@ async fn list_answer(st: &AppState, what: What, key: &str, q: &[(String, String)
 }
 
 /// Plex спрашивает дополнения после каждого сопоставления; у нас их нет. В журнал не пишется, Кинопоиск не трогает.
-pub async fn extras(State(_): State<AppState>, Path(key): Path<String>) -> Response {
+pub async fn extras(State(st): State<AppState>, Path(key): Path<String>) -> Response {
     match parse_tv_key(&key) {
         Some(_) => empty_answer(),
+        None if tmdb_key(&st, &key).is_some() => empty_answer(),
         None => error(StatusCode::BAD_REQUEST, BAD_KEY),
     }
 }
@@ -511,6 +543,16 @@ pub async fn images(State(st): State<AppState>, Path(key): Path<String>) -> Resp
 
 /// Сериал — как у фильма; сезон — только постеры сериала; серия — пустой список.
 async fn images_answer(st: &AppState, key: &str, t0: Instant) -> Response {
+    if let Some((tk, tmdb)) = tmdb_key(st, key) {
+        return match tk {
+            TvKey::Episode(..) => {
+                record(st, What::Images, key, t0, false, Outcome::found(format!("{key}: у серии картинок нет")).tmdb());
+                Json(images_container(TV_PROVIDER, Vec::new())).into_response()
+            }
+            TvKey::Show(id) => super::tmdb::images(st, tmdb, key, TitleKind::Tv, id, false, t0).await,
+            TvKey::Season(id, _) => super::tmdb::images(st, tmdb, key, TitleKind::Tv, id, true, t0).await,
+        };
+    }
     let tk = match tv_key_of(st, What::Images, key, t0) {
         Ok(k) => k,
         Err(r) => return r,

@@ -433,6 +433,20 @@ async fn not_found(st: &AppState, kind: Kind, parsed: &Parsed, understood: Value
         Err(KpError::NotFound) => Vec::new(),
         Err(e) => return kp_failure(&e),
     };
+    // Кинопоиск ничего не знает, а TMDB знает: Plex получит карточку из TMDB — так и говорим
+    if candidates.is_empty() {
+        if let Some((item, _)) = crate::routes::tmdb::auto_match(st, &parsed.hint, kind).await {
+            let year = item.year.map(|y| format!(" ({y})")).unwrap_or_default();
+            return Json(json!({
+                "understood": understood,
+                "viaText": format!("На Кинопоиске записи нет. Plex получит карточку из TMDB: «{}»{year}. Когда запись появится на Кинопоиске, исправьте совпадение вручную.", item.title),
+                "tmdb": { "key": item.rating_key, "title": item.title, "year": item.year },
+                "candidates": [],
+                "notes": [],
+            }))
+            .into_response();
+        }
+    }
     let text = if candidates.is_empty() {
         "Кинопоиск ничего не нашёл. Проверьте написание, добавьте год или впишите kp-ID (например, kp-123456) в имя папки."
     } else {

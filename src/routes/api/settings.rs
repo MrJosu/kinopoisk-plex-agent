@@ -68,6 +68,7 @@ fn cards_json(st: &AppState) -> Value {
         "faceCrop": eff.face_crop,
         "tmdbArt": eff.tmdb_art,
         "kpStills": eff.kp_stills,
+        "tmdbCards": eff.tmdb_cards,
         // «с провайдера» можно выбрать только при общедоступном адресе (так же отказывает и POST)
         "ownPhotosAvailable": st.cfg.public_url.is_some(),
         // фото из TMDB действуют только с ключом TMDB (KP_TMDB_KEY)
@@ -83,6 +84,7 @@ fn cards_json(st: &AppState) -> Value {
             "faceCrop": page.face_crop.is_some(),
             "tmdbArt": page.tmdb_art.is_some(),
             "kpStills": page.kp_stills.is_some(),
+            "tmdbCards": page.tmdb_cards.is_some(),
         },
     })
 }
@@ -205,9 +207,9 @@ fn apply<T>(target: &mut Option<T>, change: Change<T>) {
 }
 
 pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<String, Value>>) -> Response {
-    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates" | "tmdbPhotos" | "faceCrop" | "tmdbArt" | "kpStills")) {
+    if let Some(unknown) = body.keys().find(|k| !matches!(k.as_str(), "summaryRatings" | "foreignOriginal" | "personPhotos" | "exactDates" | "tmdbPhotos" | "faceCrop" | "tmdbArt" | "kpStills" | "tmdbCards")) {
         let shown: String = unknown.chars().take(40).collect();
-        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos, exactDates, tmdbPhotos, faceCrop, tmdbArt и kpStills"));
+        return bad(&format!("Неизвестная настройка «{shown}»: бывают summaryRatings, foreignOriginal, personPhotos, exactDates, tmdbPhotos, faceCrop, tmdbArt, kpStills и tmdbCards"));
     }
     let ratings = match flag(&body, "summaryRatings") {
         Ok(c) => c,
@@ -240,6 +242,10 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
         Ok(c) => c,
         Err(r) => return r,
     };
+    let cards = match flag(&body, "tmdbCards") {
+        Ok(c) => c,
+        Err(r) => return r,
+    };
     let photos = match body.get("personPhotos") {
         None => Change::Keep,
         Some(Value::Null) => Change::Clear,
@@ -264,6 +270,7 @@ pub async fn set_cards(State(st): State<AppState>, ApiJson(body): ApiJson<Map<St
         apply(&mut s.cards.face_crop, face);
         apply(&mut s.cards.tmdb_art, tmdb_art);
         apply(&mut s.cards.kp_stills, stills);
+        apply(&mut s.cards.tmdb_cards, cards);
     });
     if let Err(text) = saved {
         return error(StatusCode::INTERNAL_SERVER_ERROR, &format!("{text}. Настройка действует до перезапуска программы"));

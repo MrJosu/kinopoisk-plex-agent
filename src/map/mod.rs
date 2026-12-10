@@ -3,6 +3,7 @@
 pub mod dates;
 pub mod episodes;
 pub mod images;
+pub mod tmdb;
 pub mod tv;
 
 use std::collections::{HashMap, HashSet};
@@ -11,7 +12,7 @@ use crate::config::{DEFAULT_IMAGE_PROXY, FACE_IMAGE_PROXY, FULL_IMAGE_PROXY, TMD
 use crate::face::{Crop, FACE_ACTORS};
 use crate::kp::model::{Distribution, Film, StaffEntry};
 use crate::kp::text::norm;
-use crate::plex::ids::{item_path, movie_guid, movie_key};
+use crate::plex::ids::{item_path, movie_key, Family};
 use crate::person_photo::{person_photo_id, proxied};
 use crate::plex::types::{GuidRef, Image, Metadata, Person, Rating, Tag};
 
@@ -51,6 +52,8 @@ pub struct MapOptions {
     pub face_crops: HashMap<String, Crop>,
     /// Замены обложки и фона карточки (из TMDB или кадр Кинопоиска), когда своих у Кинопоиска нет.
     pub art: CardArt,
+    /// Чьи номера в ratingKey и GUID: Кинопоиска или TMDB (карточка из TMDB для названия, которого на Кинопоиске нет).
+    pub family: Family,
 }
 
 /// Замены картинок карточки: адрес обложки вместо заглушки Кинопоиска и адрес фона, когда у Кинопоиска фона нет.
@@ -297,12 +300,12 @@ pub(crate) fn card(film: &Film, staff: &[StaffEntry], opt: &MapOptions) -> Metad
 }
 
 pub fn movie_metadata(film: &Film, staff: &[StaffEntry], dist: &[Distribution], opt: &MapOptions) -> Metadata {
-    let key = movie_key(film.kinopoisk_id);
+    let key = opt.family.movie_key(film.kinopoisk_id);
     Metadata {
         kind: "movie".into(),
         key: item_path(&key),
         rating_key: key,
-        guid: movie_guid(film.kinopoisk_id),
+        guid: opt.family.movie_guid(film.kinopoisk_id),
         year: dates::known_year(film.year),
         originally_available_at: dates::premiere_date(dist, film.year),
         ..card(film, staff, opt)

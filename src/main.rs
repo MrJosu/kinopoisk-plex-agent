@@ -8,6 +8,7 @@ use kp_provider::journal::Journal;
 use kp_provider::kp::cache::DiskCache;
 use kp_provider::kp::client::KpClient;
 use kp_provider::settings::{startup_warnings, SettingsStore};
+use kp_provider::substitutes::SubstituteStore;
 use kp_provider::tmdb::TmdbClient;
 
 #[tokio::main]
@@ -79,6 +80,8 @@ async fn main() {
     if let Some(warning) = auth.default_login_warning() {
         eprintln!("Предупреждение: {warning}");
     }
+    // «Подмены» лежат рядом с журналом; «Очистить кэш» их не трогает
+    let substitutes = Arc::new(SubstituteStore::open(Some(cfg.data_dir.join(kp_provider::substitutes::FILE))));
     let app = build_app(AppState { cfg: Arc::new(cfg), kp, journal, deadline: DEADLINE,
         photo_client: photo_client(),
         photo_source: PHOTO_SOURCE.to_string(),
@@ -88,6 +91,7 @@ async fn main() {
         startup_warnings: Arc::new(warnings),
         tmdb,
         faces,
+        substitutes,
     });
 
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {

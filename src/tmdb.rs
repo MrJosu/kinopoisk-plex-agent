@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
+use sha1::{Digest, Sha1};
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinSet;
 
@@ -40,6 +41,13 @@ const TTL_TITLE: i64 = 30 * DAY;
 const TTL_POSTER: i64 = 30 * DAY;
 /// Чтобы отличить настоящую обложку (JPEG) от заглушки, хватает начала файла: больше этого не читаем.
 const POSTER_PEEK: usize = 4096;
+/// Карточка из TMDB (название, которого нет на Кинопоиске): описание — неделя, сезон — два дня, картинки — месяц,
+/// «такого номера нет» — день, ответ поиска для сопоставления — день.
+const TTL_CARD: i64 = 7 * DAY;
+const TTL_SEASON: i64 = 2 * DAY;
+const TTL_IMAGES: i64 = 30 * DAY;
+const TTL_GONE: i64 = DAY;
+const TTL_SEARCH: i64 = DAY;
 
 /// Человек карточки: номер на Кинопоиске и имена, по которым его ищут в составе на TMDB.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +127,7 @@ fn imdb_ok(id: &str) -> bool {
 }
 
 /// Годный `profile_path`: `/` и имя файла из латинских букв, цифр и `._-`. Другое (и `null`) — фото нет.
-fn photo_path(p: Option<String>) -> Option<String> {
+pub(crate) fn photo_path(p: Option<String>) -> Option<String> {
     let p = p?.trim().to_string();
     let name = p.strip_prefix('/')?;
     let ok = !name.is_empty() && name.len() <= 100 && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
@@ -240,6 +248,8 @@ pub struct TitleRef {
 #[derive(Deserialize)]
 struct Hit {
     #[serde(default)]
+    id: i64,
+    #[serde(default)]
     title: Option<String>,
     #[serde(default)]
     name: Option<String>,
@@ -257,6 +267,43 @@ struct Hit {
     poster_path: Option<String>,
 }
 
+/// Название, найденное поиском TMDB для сопоставления: номер, название, год, обложка (`/x.jpg`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TitleHit {
+    pub id: i64,
+    pub title: String,
+    pub year: Option<i32>,
+    pub poster: Option<String>,
+}
+
+fn hit_year(h: &Hit) -> Option<i32> {
+    h.release_date.as_deref().or(h.first_air_date.as_deref()).and_then(|d| d.get(..4)).and_then(|y| y.parse::<i32>().ok())
+}
+
+impl Hit {
+    fn brief(&self) -> Option<TitleHit> {
+        let title = [&self.title, &self.name, &self.original_title, &self.original_name].into_iter().flatten().map(|t| t.trim()).find(|t| !t.is_empty())?;
+        (self.id > 0).then(|| TitleHit { id: self.id, title: title.to_string(), year: hit_year(self), poster: photo_path(self.poster_path.clone()) })
+    }
+}
+
+/// Сбой получения данных для карточки из TMDB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardFail {
+    /// Такого номера на TMDB нет (404).
+    NotFound,
+    /// TMDB не ответил (сеть, 5xx, ключ, пауза) и копии в кэше нет.
+    Unavailable,
+}
+
+/// Данные для карточки и откуда они: из кэша (свежего или устаревшего, после сбоя) или из сети.
+#[derive(Debug, Clone)]
+pub struct Got<T> {
+    pub value: T,
+    pub from_cache: bool,
+    pub stale: bool,
+}
+
 fn parse_search(body: &str) -> Option<Vec<Hit>> {
     #[derive(Deserialize)]
     struct Results {
@@ -268,9 +315,13 @@ fn parse_search(body: &str) -> Option<Vec<Hit>> {
 
 /// Подходящий результат поиска: название (русское или оригинальное, после `name_key`) совпало и год выхода — тот же
 /// ±1. Год у нас неизвестен — совпало название, и такой результат ровно один. Подходящих несколько — первый.
+/// Название результата (русское или оригинальное) после `name_key` — одно из `titles`.
+fn title_named(h: &Hit, titles: &[String]) -> bool {
+    [&h.title, &h.name, &h.original_title, &h.original_name].into_iter().flatten().any(|t| titles.contains(&name_key(t)))
+}
+
 fn pick<'a>(hits: &'a [Hit], titles: &[String], year: Option<i32>) -> Option<&'a Hit> {
-    let named = |h: &&Hit| [&h.title, &h.name, &h.original_title, &h.original_name].into_iter().flatten().any(|t| titles.contains(&name_key(t)));
-    let hit_year = |h: &Hit| h.release_date.as_deref().or(h.first_air_date.as_deref()).and_then(|d| d.get(..4)).and_then(|y| y.parse::<i32>().ok());
+    let named = |h: &&Hit| title_named(h, titles);
     match year {
         Some(y) => hits.iter().filter(named).find(|h| hit_year(h).is_some_and(|hy| (hy - y).abs() <= 1)),
         None => {
@@ -770,6 +821,100 @@ impl TmdbClient {
         let real = head.starts_with(&[0xFF, 0xD8, 0xFF]);
         let _ = self.cache.put(&key, &serde_json::json!({ "real": real }).to_string(), now());
         real
+    }
+
+    /// JSON для карточки из TMDB: свежий кэш → сеть (годный — в кэш; 404 — отметка «нет такого» на день) → после сбоя
+    /// копия любого возраста. Сбой без копии — `Unavailable`; 404 или отметка — `NotFound`.
+    async fn card_json<T: serde::de::DeserializeOwned>(&self, key: &str, path: &str, extra: &[(&str, &str)], ttl: i64) -> Result<Got<T>, CardFail> {
+        let parse = |b: String| serde_json::from_str::<T>(&b).ok();
+        if let Some(value) = self.cache.get(key, ttl, now()).and_then(parse) {
+            return Ok(Got { value, from_cache: true, stale: false });
+        }
+        let gone = format!("{key}-gone");
+        if self.cache.get(&gone, TTL_GONE, now()).is_some() {
+            return Err(CardFail::NotFound);
+        }
+        let stale = || self.cache.get_stale(key).and_then(parse).map(|value| Got { value, from_cache: true, stale: true }).ok_or(CardFail::Unavailable);
+        match self.tmdb(path, extra).await {
+            Reply::Body(body) => match serde_json::from_str::<T>(&body) {
+                Ok(value) => {
+                    let _ = self.cache.put(key, &body, now());
+                    Ok(Got { value, from_cache: false, stale: false })
+                }
+                Err(_) => stale(),
+            },
+            Reply::Missing => {
+                let _ = self.cache.put(&gone, "1", now());
+                Err(CardFail::NotFound)
+            }
+            Reply::Rejected | Reply::Down | Reply::Failed => stale(),
+        }
+    }
+
+    /// Фильм с актёрами, датами выхода (для возрастного рейтинга) и номером IMDb.
+    pub async fn movie(&self, id: i64) -> Result<Got<crate::tmdb_model::TmdbMovie>, CardFail> {
+        let extra = [("language", "ru-RU"), ("append_to_response", "credits,release_dates,external_ids")];
+        self.card_json(&format!("tmdb-movie-{id}"), &format!("/movie/{id}"), &extra, TTL_CARD).await
+    }
+
+    /// Сериал с актёрами всех сезонов, возрастными рейтингами и номером IMDb.
+    pub async fn show(&self, id: i64) -> Result<Got<crate::tmdb_model::TmdbShow>, CardFail> {
+        let extra = [("language", "ru-RU"), ("append_to_response", "aggregate_credits,content_ratings,external_ids")];
+        self.card_json(&format!("tmdb-tv-{id}"), &format!("/tv/{id}"), &extra, TTL_CARD).await
+    }
+
+    /// Сезон сериала с сериями.
+    pub async fn season(&self, id: i64, n: u32) -> Result<Got<crate::tmdb_model::TmdbSeason>, CardFail> {
+        self.card_json(&format!("tmdb-season-{id}-{n}"), &format!("/tv/{id}/season/{n}"), &[("language", "ru-RU")], TTL_SEASON).await
+    }
+
+    /// Обложки и фоны названия (русские, без языка, английские).
+    pub async fn title_images(&self, kind: TitleKind, id: i64) -> Result<Got<crate::tmdb_model::TmdbImages>, CardFail> {
+        let (key, path) = (format!("tmdb-images-{}-{id}", kind.word()), format!("/{}/{id}/images", kind.word()));
+        self.card_json(&key, &path, &[("include_image_language", "ru,null,en")], TTL_IMAGES).await
+    }
+
+    /// Поиск TMDB для сопоставления: по названию и году (если известен), по-русски; ответ помнится день. Сбой — `None`.
+    async fn search_hits(&self, kind: TitleKind, query: &str, year: Option<i32>) -> Option<Vec<Hit>> {
+        let year = year.filter(|y| *y > 1800).map(|y| y.to_string());
+        let digest: String = Sha1::digest(format!("{query}|{}", year.as_deref().unwrap_or("")).as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let key = format!("tmdb-search-{}-{digest}", kind.word());
+        if let Some(hits) = self.cache.get(&key, TTL_SEARCH, now()).and_then(|b| parse_search(&b)) {
+            return Some(hits);
+        }
+        let mut params: Vec<(&str, &str)> = vec![("query", query), ("language", "ru-RU")];
+        if let Some(y) = year.as_deref() {
+            params.push((if kind == TitleKind::Tv { "first_air_date_year" } else { "year" }, y));
+        }
+        match self.tmdb(&format!("/search/{}", kind.word()), &params).await {
+            Reply::Body(body) => {
+                let hits = parse_search(&body)?;
+                let _ = self.cache.put(&key, &body, now());
+                Some(hits)
+            }
+            _ => None,
+        }
+    }
+
+    /// Название на TMDB для сопоставления — по тому же правилу, что и фон (`pick`): название совпало, год ±1; года нет —
+    /// единственное точное совпадение. Не нашлось или TMDB не ответил — `None`.
+    pub async fn match_title(&self, kind: TitleKind, title: &str, year: Option<i32>) -> Option<TitleHit> {
+        let titles: Vec<String> = Some(name_key(title)).filter(|t| !t.is_empty()).into_iter().collect();
+        if titles.is_empty() {
+            return None;
+        }
+        let hits = self.search_hits(kind, title.trim(), year).await?;
+        pick(&hits, &titles, year).and_then(Hit::brief)
+    }
+
+    /// Варианты для ручного выбора: результаты поиска, у которых совпало название (год не важен), не больше `max`.
+    pub async fn title_candidates(&self, kind: TitleKind, title: &str, year: Option<i32>, max: usize) -> Vec<TitleHit> {
+        let titles: Vec<String> = Some(name_key(title)).filter(|t| !t.is_empty()).into_iter().collect();
+        if titles.is_empty() {
+            return Vec::new();
+        }
+        let hits = self.search_hits(kind, title.trim(), year).await.unwrap_or_default();
+        hits.iter().filter(|h| title_named(h, &titles)).filter_map(Hit::brief).take(max).collect()
     }
 
     /// `person_photos` для карточки `card` (номер Кинопоиска) не дольше `budget`. Поиск идёт отдельной задачей: не

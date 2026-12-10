@@ -11,7 +11,7 @@ use crate::kp::client::{KpClient, KpError};
 use crate::kp::model::SearchFilm;
 use crate::kp::text::{head, names_match};
 use crate::kp::translit::queries;
-use crate::plex::ids::{MOVIE_PROVIDER, TV_PROVIDER, TvKey, parse_movie_key, parse_tv_key};
+use crate::plex::ids::{Family, MOVIE_PROVIDER, TV_PROVIDER, TvKey, parse_movie_key, parse_tv_key};
 
 /// Что ищем: фильм или сериал.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +180,20 @@ pub fn id_from_own_guid(guid: &str) -> Option<i64> {
     }
     let (kind, key) = guid.strip_prefix(TV_PROVIDER)?.strip_prefix("://")?.split_once('/')?;
     match (kind, parse_tv_key(key)?) {
+        ("show", TvKey::Show(id)) | ("season", TvKey::Season(id, _)) | ("episode", TvKey::Episode(id, ..)) => Some(id),
+        _ => None,
+    }
+}
+
+/// Наш GUID карточки из TMDB → номер TMDB: `…movie://movie/tmdb-{id}`, `…tv://show/tmdb-{id}` (и сезон, и серия —
+/// номер сериала). Так же строго, как `id_from_own_guid`.
+pub fn tmdb_id_from_own_guid(guid: &str) -> Option<i64> {
+    let guid = guid.trim();
+    if let Some(key) = guid.strip_prefix(MOVIE_PROVIDER).and_then(|r| r.strip_prefix("://movie/")) {
+        return Family::Tmdb.parse_movie_key(key);
+    }
+    let (kind, key) = guid.strip_prefix(TV_PROVIDER)?.strip_prefix("://")?.split_once('/')?;
+    match (kind, Family::Tmdb.parse_tv_key(key)?) {
         ("show", TvKey::Show(id)) | ("season", TvKey::Season(id, _)) | ("episode", TvKey::Episode(id, ..)) => Some(id),
         _ => None,
     }

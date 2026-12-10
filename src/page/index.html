@@ -50,6 +50,12 @@
       </div>
 
       <div class="panel block">
+        <div class="block-head"><h2>Подмены</h2><button class="link" type="button" id="ov-subs-toggle" aria-expanded="false" aria-controls="ov-subs-list" hidden>Показать список</button></div>
+        <p class="dim" id="ov-subs-totals">Загружаю…</p>
+        <div id="ov-subs-list" hidden></div>
+      </div>
+
+      <div class="panel block">
         <div class="block-head"><h2>Недавно сопоставлено</h2></div>
         <div class="posters" id="ov-recent"></div>
         <p class="empty" id="ov-recent-empty" hidden>Пока ничего: карточки появятся, когда Plex запросит их у провайдера.</p>
@@ -163,6 +169,13 @@
               <div class="ctl"><label class="sw"><input type="checkbox" id="c-kpStills" aria-label="Кадр вместо фона"><span class="track"></span></label></div>
             </div>
             <div class="msg" id="flash-kpStills" role="status"></div>
+          </div>
+          <div class="item">
+            <div class="line">
+              <div>Карточки из TMDB для новинок<div class="faint small" id="hint-tmdbCards">Если на Кинопоиске фильма или сериала ещё нет, карточка собирается из TMDB. Когда запись появится на Кинопоиске, исправьте совпадение вручную.</div><div class="faint small" id="src-tmdbCards"></div></div>
+              <div class="ctl"><label class="sw"><input type="checkbox" id="c-tmdbCards" aria-label="Карточки из TMDB для новинок"><span class="track"></span></label></div>
+            </div>
+            <div class="msg" id="flash-tmdbCards" role="status"></div>
           </div>
           <div class="item">
             <div class="line">

@@ -11,17 +11,19 @@ use serde_json::Value;
 
 use super::common::{
     as_flag, as_i64, as_text, as_year, best_and_candidates, candidate_title, empty_match, error, fail, find_or_answer,
-    load_images, match_hint_text, match_item, options, parse_object, card_extras, record, within, CardError, Outcome, Parts,
+    load_images, match_hint_text, match_item, options, parse_object, card_extras, note_substitutes, record, with_substitutes, within, CardError, Outcome, Parts,
 };
 use crate::app::AppState;
 use crate::journal::Kind as What;
 use crate::kp::client::KpError;
 use crate::kp::model::{Film, SearchFilm};
+use crate::map::images::good_url;
+use crate::substitutes::{CardSource, TitleType};
 use crate::tmdb::TitleKind;
 use crate::map::dates::film_age_reference;
 use crate::map::{display_title, movie_metadata};
 use crate::matching::{Kind, MatchHint};
-use crate::plex::ids::{item_path, movie_guid, movie_key, movie_provider, parse_movie_key, MOVIE_PROVIDER};
+use crate::plex::ids::{item_path, movie_guid, movie_key, movie_provider, parse_movie_key, Family, MOVIE_PROVIDER};
 use crate::plex::types::{container, images_container, Metadata};
 
 const WHAT_MATCH: What = What::MatchMovie;
@@ -107,6 +109,8 @@ pub(crate) struct MovieCard {
     pub(crate) metadata: Metadata,
     pub(crate) notes: Vec<String>,
     pub(crate) from_cache: bool,
+    /// Обложка-фон самого Кинопоиска (для «Подмен»: другой фон у карточки — кадр).
+    pub(crate) cover: Option<String>,
 }
 
 /// `tmdb` — искать фото людей в TMDB, лица на них и замены обложки и фона (карточка для Plex; «Проверка» их не ищет).
@@ -140,10 +144,15 @@ pub(crate) async fn movie_card(st: &AppState, id: i64, tmdb: bool) -> Result<Mov
         card_extras(st, TitleKind::Movie, &film.value, &staff, &mut opt).await;
     }
     let metadata = movie_metadata(&film.value, &staff, &dist, &opt);
-    Ok(MovieCard { metadata, notes, from_cache: parts.from_cache })
+    let cover = good_url(film.value.cover_url.as_deref()).map(str::to_string);
+    Ok(MovieCard { metadata, notes, from_cache: parts.from_cache, cover })
 }
 
 async fn metadata_answer(st: &AppState, key: &str, t0: Instant) -> Response {
+    // карточка из TMDB (названия на Кинопоиске нет); без ключа TMDB или с выключенной настройкой — как прежде: ключ не годится
+    if let (Some(id), Some(tmdb)) = (Family::Tmdb.parse_movie_key(key), super::tmdb::client(st)) {
+        return super::tmdb::movie_card(st, tmdb, key, id, t0).await;
+    }
     let id = match rating_key_id(st, WHAT_CARD, key, t0) {
         Ok(id) => id,
         Err(r) => return r,
@@ -156,7 +165,8 @@ async fn metadata_answer(st: &AppState, key: &str, t0: Instant) -> Response {
     if !card.notes.is_empty() {
         outcome.push_str(&format!(": {}", card.notes.join("; ")));
     }
-    record(st, WHAT_CARD, key, t0, card.from_cache, Outcome::found(outcome).id(id).title(&card.metadata.title));
+    let subs = note_substitutes(st, &card.metadata, TitleType::Movie, CardSource::Kinopoisk, card.cover.as_deref());
+    record(st, WHAT_CARD, key, t0, card.from_cache, Outcome::found(with_substitutes(outcome, subs)).id(id).title(&card.metadata.title));
     Json(container(MOVIE_PROVIDER, vec![card.metadata])).into_response()
 }
 
@@ -166,6 +176,9 @@ pub async fn images(State(st): State<AppState>, Path(key): Path<String>) -> Resp
 }
 
 async fn images_answer(st: &AppState, key: &str, t0: Instant) -> Response {
+    if let (Some(id), Some(tmdb)) = (Family::Tmdb.parse_movie_key(key), super::tmdb::client(st)) {
+        return super::tmdb::images(st, tmdb, key, TitleKind::Movie, id, false, t0).await;
+    }
     let id = match rating_key_id(st, What::Images, key, t0) {
         Ok(id) => id,
         Err(r) => return r,

@@ -30,6 +30,8 @@ const ATTENTION_SAVE_GAP: std::time::Duration = std::time::Duration::from_secs(2
 const NAMING_PREFIX: &str = "naming:";
 /// Путь к файлу-образцу в строке об именах файлов — не длиннее стольких знаков (берётся конец пути).
 const MAX_SAMPLE: usize = 200;
+/// Текст строки «Требует внимания» о карточке из TMDB.
+pub const TMDB_ROW: &str = "Карточка из TMDB: на Кинопоиске записи пока нет";
 /// Приписка к итогу сопоставления сезона, когда Plex может неверно прочитать номера серий.
 pub const NAMING_NOTE: &str = "; имена файлов: Plex может неверно прочитать номера серий";
 /// Подсказка, итог и название — не длиннее стольких знаков.
@@ -126,6 +128,9 @@ pub struct Entry {
     /// Сопоставление сезона: что известно об имени файла серии. Нет сведений — поля нет.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub naming: Option<Naming>,
+    /// Ответ собран из TMDB: на Кинопоиске названия нет (номер в ключе — номер TMDB, `kp_id` пуст).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tmdb: bool,
 }
 
 /// Имя файла серии, которое Plex прислал при сопоставлении сезона.
@@ -158,6 +163,7 @@ impl Entry {
             from_cache,
             ms,
             naming: None,
+            tmdb: false,
         }
     }
 }
@@ -221,6 +227,8 @@ pub enum AttentionClass {
     NotFound,
     /// Сериал найден, но Plex может неверно прочитать номера серий по именам файлов.
     Naming,
+    /// Карточка собрана из TMDB: на Кинопоиске записи нет. Когда она там появится, совпадение исправляют вручную.
+    Tmdb,
 }
 
 /// Строка «Требует внимания»: папка, которую Plex не смог сопоставить, или сериал с именами файлов, которые Plex читает неверно.
@@ -557,7 +565,15 @@ fn apply_attention(map: &mut HashMap<String, Attention>, e: &Entry) -> bool {
     let Some((key, title)) = folder_key(e) else { return false };
     match e.class {
         Class::Found => {
-            let mut changed = map.remove(&key).is_some();
+            // найдено из TMDB: строка остаётся, но уже другая — напоминание перенести карточку на Кинопоиск
+            let mut changed = if e.tmdb {
+                let row = Attention { key: key.clone(), title: title.clone(), reason: TMDB_ROW.to_string(), class: AttentionClass::Tmdb, ts: e.ts, kind: e.kind, kp_id: None, file: None };
+                map.insert(key.clone(), row);
+                trim_attention(map);
+                true
+            } else {
+                map.remove(&key).is_some()
+            };
             if let (Kind::MatchSeason, Some(naming)) = (e.kind, &e.naming) {
                 let naming_key = format!("{NAMING_PREFIX}{key}");
                 if naming.misread {

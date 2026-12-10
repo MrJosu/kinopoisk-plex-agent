@@ -41,6 +41,9 @@ pub struct Cards {
     /// «Кадр вместо фона»; переменной окружения нет, по умолчанию включено.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kp_stills: Option<bool>,
+    /// «Карточки из TMDB для новинок»; переменной окружения нет, по умолчанию включено.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmdb_cards: Option<bool>,
 }
 
 /// Пользователь страницы и хеш его пароля.
@@ -108,6 +111,8 @@ pub struct Effective {
     pub tmdb_art: bool,
     /// Ставить первый кадр Кинопоиска, когда фона нет нигде.
     pub kp_stills: bool,
+    /// Собирать карточку из TMDB, если на Кинопоиске названия нет (действует, только если задан ключ TMDB).
+    pub tmdb_cards: bool,
 }
 
 impl fmt::Debug for Effective {
@@ -123,6 +128,7 @@ impl fmt::Debug for Effective {
             .field("face_crop", &self.face_crop)
             .field("tmdb_art", &self.tmdb_art)
             .field("kp_stills", &self.kp_stills)
+            .field("tmdb_cards", &self.tmdb_cards)
             .finish()
     }
 }
@@ -246,6 +252,7 @@ impl SettingsStore {
             face_crop: s.cards.face_crop.unwrap_or(true),
             tmdb_art: s.cards.tmdb_art.unwrap_or(true),
             kp_stills: s.cards.kp_stills.unwrap_or(true),
+            tmdb_cards: s.cards.tmdb_cards.unwrap_or(true),
         }
     }
 }

@@ -390,7 +390,7 @@
       state.overview = ov;
       fill($('ov-error'));
       renderRail(ov);
-      if (state.screen === 'overview') { renderOverview(ov); }
+      if (state.screen === 'overview') { renderOverview(ov); loadSubstitutes(); }
       if (state.screen === 'settings') { renderCache(ov.cache); }
     }, function (e) {
       pending.overview--;
@@ -400,6 +400,58 @@
         if (!state.overview) { fill($('ov-attention'), h('p', { class: 'empty' }, 'Данных пока нет.')); }
       }
     });
+  }
+
+  // ——— «Подмены»: что в карточках взято не с карточки Кинопоиска ———
+
+  var subsOpen = false;
+
+  // части карточки, взятые не с Кинопоиска, — короткими словами
+  function substituteChips(r) {
+    var out = [];
+    if (r.card === 'tmdb') { out.push('карточка — TMDB'); }
+    if (r.poster === 'tmdb') { out.push('обложка — TMDB'); }
+    if (r.background === 'tmdb') { out.push('фон — TMDB'); }
+    if (r.background === 'still') { out.push('фон — кадр с Кинопоиска'); }
+    if (r.photosTmdb > 0) { out.push('фото актёров — TMDB: ' + fmtInt(r.photosTmdb) + ' из ' + fmtInt(r.photosTotal)); }
+    return out;
+  }
+
+  function loadSubstitutes() {
+    return api('/api/substitutes?limit=200', { poll: true }).then(renderSubstitutes, function () { /* обзор покажет сбой сам */ });
+  }
+
+  function renderSubstitutes(res) {
+    var t = res.totals || {};
+    var toggle = $('ov-subs-toggle');
+    if (!t.titles) {
+      fill($('ov-subs-totals'), 'Подмен нет: всё с Кинопоиска.');
+      toggle.hidden = true;
+      $('ov-subs-list').hidden = true;
+      return;
+    }
+    var parts = [];
+    if (t.card) { parts.push('карточка из TMDB — ' + fmtInt(t.card)); }
+    if (t.poster) { parts.push('обложка из TMDB — ' + fmtInt(t.poster)); }
+    if (t.background) { parts.push('фон из TMDB — ' + fmtInt(t.background)); }
+    if (t.still) { parts.push('кадр вместо фона — ' + fmtInt(t.still)); }
+    if (t.photos) { parts.push('фото актёров из TMDB — ' + fmtInt(t.photos)); }
+    fill($('ov-subs-totals'), 'Подмены у ' + count(t.titles, ['названия', 'названий', 'названий']) + ': ' + parts.join(', ') + '.');
+    toggle.hidden = false;
+    toggle.textContent = subsOpen ? 'Скрыть список' : 'Показать список';
+    toggle.setAttribute('aria-expanded', subsOpen ? 'true' : 'false');
+    var list = $('ov-subs-list');
+    list.hidden = !subsOpen;
+    var rows = (res.items || []).map(function (r) {
+      return h('div', { class: 'need' },
+        dot(r.card === 'tmdb' ? 'miss' : 'kp'),
+        h('div', null,
+          h('div', { class: 't' }, r.title + (r.year ? ' (' + r.year + ')' : '')),
+          h('div', { class: 'chips' }, substituteChips(r).map(function (c) { return h('span', { class: 'pill' }, c); }))),
+        h('div'));
+    });
+    if (res.total > rows.length) { rows.push(h('p', { class: 'dim more' }, 'и ещё ' + fmtInt(res.total - rows.length))); }
+    fill(list, rows);
   }
 
   function renderOverview(ov) {
@@ -622,8 +674,10 @@
               }
             }, 'Проверить этот')));
       });
+      // запасной путь: на Кинопоиске нет, карточка будет из TMDB
+      var tmdb = r.tmdb ? h('p', null, h('span', { class: 'pill' }, 'из TMDB'), ' ', h('span', { class: 'dim' }, 'ключ в Plex: ' + r.tmdb.key)) : null;
       fill(out, understoodBlock(r, false),
-        h('div', { class: 'panel none' }, h('p', null, r.viaText || 'Ничего не нашёл.'), notes),
+        h('div', { class: 'panel none' }, h('p', null, r.viaText || 'Ничего не нашёл.'), tmdb, notes),
         cands.length ? h('div', { class: 'panel block' }, h('div', { class: 'block-head' }, h('h2', null, 'Подходящие записи')), cands) : null);
       return;
     }
@@ -975,13 +1029,14 @@
     return row;
   }
 
-  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'faceCrop', 'exactDates', 'tmdbPhotos', 'tmdbArt', 'kpStills'];
+  var CARD_FIELDS = ['summaryRatings', 'foreignOriginal', 'personPhotos', 'faceCrop', 'exactDates', 'tmdbPhotos', 'tmdbArt', 'kpStills', 'tmdbCards'];
   var currentCards = null;
   var TMDB_HINT = 'Крупнее и лучше кадрированы. Если в TMDB фото нет — берётся с Кинопоиска.';
   var TMDB_NO_KEY = 'Нужен бесплатный ключ TMDB: переменная KP_TMDB_KEY в настройках контейнера.';
   var TMDB_ART_HINT = 'Когда на Кинопоиске нет фона или обложки, они берутся из TMDB.';
+  var TMDB_CARDS_HINT = 'Если на Кинопоиске фильма или сериала ещё нет, карточка собирается из TMDB. Когда запись появится на Кинопоиске, исправьте совпадение вручную.';
   // настройки без переменной контейнера: без значения со страницы действует «включено»
-  var NO_ENV = ['tmdbPhotos', 'faceCrop', 'tmdbArt', 'kpStills'];
+  var NO_ENV = ['tmdbPhotos', 'faceCrop', 'tmdbArt', 'kpStills', 'tmdbCards'];
 
   function applyCards(cards) {
     currentCards = cards;
@@ -995,6 +1050,9 @@
     $('c-tmdbArt').checked = !!cards.tmdbAvailable && !!cards.tmdbArt;
     fill($('hint-tmdbArt'), cards.tmdbAvailable ? TMDB_ART_HINT : TMDB_NO_KEY);
     $('c-kpStills').checked = !!cards.kpStills;
+    $('c-tmdbCards').disabled = !cards.tmdbAvailable;
+    $('c-tmdbCards').checked = !!cards.tmdbAvailable && !!cards.tmdbCards;
+    fill($('hint-tmdbCards'), cards.tmdbAvailable ? TMDB_CARDS_HINT : TMDB_NO_KEY);
     // обрезка по лицу — только в режиме «лицо крупнее» со встроенным шаблоном сервиса картинок
     $('c-faceCrop').disabled = !cards.faceCropAvailable;
     $('c-faceCrop').checked = !!cards.faceCropAvailable && !!cards.faceCrop;
@@ -1106,6 +1164,7 @@
     $('c-faceCrop').addEventListener('change', function (ev) { saveCard('faceCrop', ev.target.checked); });
     $('c-tmdbArt').addEventListener('change', function (ev) { saveCard('tmdbArt', ev.target.checked); });
     $('c-kpStills').addEventListener('change', function (ev) { saveCard('kpStills', ev.target.checked); });
+    $('c-tmdbCards').addEventListener('change', function (ev) { saveCard('tmdbCards', ev.target.checked); });
     onSeg($('c-foreignOriginal'), function (v) {
       setSeg($('c-foreignOriginal'), v);
       saveCard('foreignOriginal', v === 'true');
@@ -1120,6 +1179,10 @@
     });
 
     $('default-set').addEventListener('click', goLoginForm);
+    $('ov-subs-toggle').addEventListener('click', function () {
+      subsOpen = !subsOpen;
+      loadSubstitutes();
+    });
     var form = $('pw-form');
     $('pw-user').addEventListener('input', function () { form.dataset.touched = '1'; });
     form.addEventListener('submit', function (ev) {

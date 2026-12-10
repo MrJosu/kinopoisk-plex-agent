@@ -12,11 +12,12 @@ use crate::auth::Auth;
 use crate::config::Config;
 use crate::journal::Journal;
 use crate::kp::client::KpClient;
-use crate::routes::api::{check, journal, overview, settings};
+use crate::routes::api::{check, journal, overview, settings, substitutes};
 use crate::routes::{auth, img, movie, site, tv};
 use crate::face::FaceFinder;
 use crate::kp::cache::{CacheStats, DiskCache};
 use crate::settings::SettingsStore;
+use crate::substitutes::SubstituteStore;
 use crate::tmdb::TmdbClient;
 
 /// Срок на всю работу обработчика провайдера: Plex ждёт ответа около 90 с.
@@ -51,6 +52,8 @@ pub struct AppState {
     pub tmdb: Option<Arc<TmdbClient>>,
     /// Поиск лиц на фото актёров; `None` — обрезки по лицу нет (в тестах — пока её не попросили).
     pub faces: Option<Arc<FaceFinder>>,
+    /// «Подмены»: какие части карточек пришли не с карточки Кинопоиска.
+    pub substitutes: Arc<SubstituteStore>,
 }
 
 /// Кэши на диске разом: ответы Кинопоиска, ответы TMDB и найденные лица (двух последних может не быть).
@@ -156,6 +159,7 @@ pub fn build_app(state: AppState) -> Router {
         .route("/api/check", post(check::check))
         .route("/api/cache/clear", post(settings::cache_clear))
         .route("/api/cache/forget", post(settings::cache_forget))
+        .route("/api/substitutes", get(substitutes::list))
         .route("/api/settings", get(settings::get))
         .route("/api/settings/key", post(settings::set_key))
         .route("/api/settings/key/{slot}", delete(settings::delete_key))

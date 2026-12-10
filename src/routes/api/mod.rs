@@ -6,6 +6,7 @@ pub mod check;
 pub mod journal;
 pub mod overview;
 pub mod settings;
+pub mod substitutes;
 
 pub use check::hint_from_query;
 

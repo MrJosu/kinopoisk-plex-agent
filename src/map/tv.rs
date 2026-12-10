@@ -8,7 +8,7 @@ use chrono::{Datelike, NaiveDate};
 use super::episodes::{episode_title, numbers_to_offer, seasons_to_offer};
 use super::{card, display_title, images, text, MapOptions};
 use crate::kp::model::{Distribution, Episode, Film, Season, Seasons, StaffEntry};
-use crate::plex::ids::{children_path, item_path, tv_guid, tv_key, TvKey, MAX_KEY_NUMBER};
+use crate::plex::ids::{children_path, item_path, Family, TvKey, MAX_KEY_NUMBER};
 use crate::plex::types::Metadata;
 
 /// Номер сезона Кинопоиска: без номера, отрицательный и больше `MAX_KEY_NUMBER` (такой ratingKey не отдаётся) не
@@ -111,11 +111,12 @@ pub fn show_metadata(film: &Film, staff: &[StaffEntry], dist: &[Distribution], s
     let year = show_year(film);
     let first_season = kp_season(seasons, 1);
     let first_episode = first_episode_date(seasons).map(fmt);
+    let f = opt.family;
     Metadata {
         kind: "show".into(),
-        rating_key: tv_key(&k),
-        key: children_path(&tv_key(&k)),
-        guid: tv_guid(&k),
+        rating_key: f.tv_key(&k),
+        key: children_path(&f.tv_key(&k)),
+        guid: f.tv_guid(&k),
         year,
         originally_available_at: first_episode.or_else(|| super::dates::premiere_date(dist, year)).or_else(|| season_date(first_season).map(fmt)),
         ..card(film, staff, opt)
@@ -140,22 +141,26 @@ struct ShowRef {
     guid: String,
     title: String,
     poster: Option<String>,
+    /// Чьи номера в ключах сезонов и серий.
+    family: Family,
 }
 
 fn show_ref(film: &Film, opt: &MapOptions) -> ShowRef {
     let k = show_key(film);
     let poster = images::movie_images(film, &[], &[], &[], &[]).into_iter().find(|i| i.r#type == "coverPoster").map(|i| i.url);
-    ShowRef { key: tv_key(&k), guid: tv_guid(&k), title: display_title(film, opt).0, poster }
+    let f = opt.family;
+    ShowRef { key: f.tv_key(&k), guid: f.tv_guid(&k), title: display_title(film, opt).0, poster, family: f }
 }
 
 fn season_record(show: &ShowRef, id: i64, n: u32, kp: Option<&Season>) -> Metadata {
     let k = TvKey::Season(id, n);
     let date = season_date(kp);
+    let f = show.family;
     Metadata {
         kind: "season".into(),
-        rating_key: tv_key(&k),
-        key: children_path(&tv_key(&k)),
-        guid: tv_guid(&k),
+        rating_key: f.tv_key(&k),
+        key: children_path(&f.tv_key(&k)),
+        guid: f.tv_guid(&k),
         title: season_title(n),
         index: index(n),
         year: date.map(|d| d.year()),
@@ -175,20 +180,21 @@ fn episode_record(show: &ShowRef, id: i64, s: u32, m: u32, kp_ep: Option<&Episod
     let k = TvKey::Episode(id, s, m);
     let parent = TvKey::Season(id, s);
     let date = kp_ep.and_then(|e| valid_date(&e.release_date));
+    let f = show.family;
     Metadata {
         kind: "episode".into(),
-        rating_key: tv_key(&k),
-        key: item_path(&tv_key(&k)),
-        guid: tv_guid(&k),
+        rating_key: f.tv_key(&k),
+        key: item_path(&f.tv_key(&k)),
+        guid: f.tv_guid(&k),
         title: episode_title(kp_ep, m),
         summary: kp_ep.and_then(|e| text(&e.synopsis)).map(str::to_string),
         index: index(m),
         parent_index: index(s),
         year: date.map(|d| d.year()),
         originally_available_at: date.map(fmt),
-        parent_rating_key: Some(tv_key(&parent)),
-        parent_key: Some(item_path(&tv_key(&parent))),
-        parent_guid: Some(tv_guid(&parent)),
+        parent_rating_key: Some(f.tv_key(&parent)),
+        parent_key: Some(item_path(&f.tv_key(&parent))),
+        parent_guid: Some(f.tv_guid(&parent)),
         parent_type: Some("season".into()),
         parent_title: Some(season_title(s)),
         parent_thumb: show.poster.clone(),

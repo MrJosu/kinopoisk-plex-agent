@@ -207,6 +207,16 @@ Kinopoisk gives only tight, small portraits. TMDB has bigger and more loosely fr
 
 The card's background is taken in this order: the Kinopoisk cover image; if there is none, the TMDB backdrop (needs a TMDB key); if there is none either, the first Kinopoisk still. Kinopoisk always returns a poster, but for titles without one it is a placeholder: with a TMDB key the provider checks the poster once (and remembers the answer for a month) and replaces a placeholder with the TMDB poster when TMDB has one. When you pick pictures by hand in Plex, the TMDB poster and backdrop are offered after the Kinopoisk ones. The web page has two switches: «Фоны и обложки из TMDB» (Backgrounds and posters from TMDB) and «Кадр вместо фона» (A still instead of a background). A still costs one Kinopoisk request per card without a background (the answer is cached and not spent again).
 
+### Substitutes
+
+The «Обзор» (Overview) page has a block «Подмены» (Substitutes) under «Требует внимания» ("needs attention"): which parts of cards did not come from the Kinopoisk card itself — the whole card from TMDB, the poster from TMDB, the background from TMDB or a Kinopoisk still instead of a background, actor photos from TMDB (how many of how many). A summary line is on top, the titles are behind the «Показать список» (Show the list) button; the same short note goes into the journal entry of the card. The list is updated every time Plex refreshes a card and is kept in the data folder (`substitutes.json`); «Очистить кэш» (Clear cache) does not touch it. Cropping a photo to the face does not count as a substitute.
+
+### Cards from TMDB for new releases
+
+The Kinopoisk API the provider uses lags behind premieres: a fresh movie or series may already sit in your folder with a `kp-…` number while Kinopoisk still answers "no such number" and finds nothing by title. Then, if a TMDB key is set, the provider builds the card from TMDB: title, overview, year and date, genres, countries, age rating, runtime, poster and background, cast and crew with photos, and for series the seasons and episodes. The title from the folder must equal the Russian or original title on TMDB, and the year must differ by at most one. Kinopoisk always wins: if it knows the title, TMDB is not asked. In a manual search ("Fix Match") the TMDB candidates come after the Kinopoisk ones. It can be switched off on the web page: «Карточки из TMDB для новинок» (Cards from TMDB for new releases).
+
+**Important.** A TMDB card gets its own key (`tmdb-…`), and Plex keeps asking for that key. When the title appears on Kinopoisk, Plex will not move to the Kinopoisk card on its own: open the item in Plex and use "Fix Match" (or "Unmatch" and "Match" again). Such titles are listed on the web page under «Требует внимания» ("needs attention"): «Карточка из TMDB: на Кинопоиске записи пока нет» (a card from TMDB: no entry on Kinopoisk yet).
+
 ## How to update
 
 Docker Compose:
@@ -220,7 +230,7 @@ Unraid: Docker → the container icon → Force Update. Windows with the ready-m
 
 ## Where the data lives and how to make a backup
 
-In the data folder (`/config` in the container): `settings.json` (settings, the key and the password hash), `journal.jsonl` (the journal), `attention.json` (the «Требует внимания» list), `cache/` (Kinopoisk answers), `tmdb/` (TMDB answers about photos of people, when a TMDB key is set), `faces/` (faces found on photos).
+In the data folder (`/config` in the container): `settings.json` (settings, the key and the password hash), `journal.jsonl` (the journal), `attention.json` (the «Требует внимания» list), `cache/` (Kinopoisk answers), `tmdb/` (TMDB answers about photos of people, when a TMDB key is set), `faces/` (faces found on photos), `substitutes.json` (the «Подмены» list).
 
 Backup: stop the container (`docker compose stop`) and copy the folder. For a Docker volume (compose names it `kp-data`), a temporary container takes the volumes from `kinopoisk-plex-agent` and writes an archive next to you:
 

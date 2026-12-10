@@ -19,6 +19,7 @@ use crate::map::images::{good_url, movie_images};
 use crate::face::Crop;
 use crate::map::{face_sources, shown_staff, CardArt, MapOptions, PersonThumbs};
 use crate::kp::model::{Film, StaffEntry};
+use crate::substitutes::{BackgroundSource, CardSource, PosterSource, Record as SubRecord, TitleType};
 use crate::tmdb::{PersonRef, TitleArt, TitleKind, TitleRef};
 use crate::matching::{find, find_by_title, Kind, MatchHint, MatchResult, Via};
 use crate::plex::types::{container, Image, Metadata};
@@ -78,13 +79,19 @@ pub(crate) fn face_crop_possible(st: &AppState) -> bool {
 /// Кинопоиск). Вместе — не дольше общего срока поиска лиц (5 с) от `started`.
 async fn people_photos(st: &AppState, film: &Film, staff: &[StaffEntry], started: Instant) -> (HashMap<i64, String>, HashMap<String, Crop>) {
     let tmdb = tmdb_photos(st, film, staff).await;
-    let Some(faces) = &st.faces else { return (tmdb, HashMap::new()) };
-    if !face_crop_possible(st) || !st.settings.effective(&st.cfg).face_crop {
-        return (tmdb, HashMap::new());
-    }
-    let urls = face_sources(staff, &tmdb);
-    let crops = if urls.is_empty() { HashMap::new() } else { faces.crops_for_card(film.kinopoisk_id, urls, started).await };
+    let crops = face_crops(st, film.kinopoisk_id, staff, &tmdb, started).await;
     (tmdb, crops)
+}
+
+/// Прямоугольники лиц на фото первых актёров (фото TMDB из `photos`, где оно есть, иначе Кинопоиска) — когда обрезка по
+/// лицу возможна и включена; не дольше общего срока от `started`. `card` — номер для «поиск уже идёт».
+pub(crate) async fn face_crops(st: &AppState, card: i64, staff: &[StaffEntry], photos: &HashMap<i64, String>, started: Instant) -> HashMap<String, Crop> {
+    let Some(faces) = &st.faces else { return HashMap::new() };
+    if !face_crop_possible(st) || !st.settings.effective(&st.cfg).face_crop {
+        return HashMap::new();
+    }
+    let urls = face_sources(staff, photos);
+    if urls.is_empty() { HashMap::new() } else { faces.crops_for_card(card, urls, started).await }
 }
 
 /// Сколько карточка ждёт фон и обложку на замену (вместе с фото людей — тот же общий срок).
@@ -152,6 +159,48 @@ pub(crate) async fn card_extras(st: &AppState, kind: TitleKind, film: &Film, sta
     opt.art = art;
 }
 
+/// Записывает в «Подмены», откуда части собранной карточки фильма или сериала, и отдаёт их словами для журнала (подмен нет —
+/// `None`). Обложка и фон из TMDB узнаются по адресу; фон Кинопоиска — это его обложка-фон `kp_cover`, другой фон у
+/// карточки Кинопоиска — кадр. Фото людей из TMDB — у кого адрес фото ведёт на TMDB (в любом режиме фото).
+pub(crate) fn note_substitutes(st: &AppState, md: &Metadata, kind: TitleType, card: CardSource, kp_cover: Option<&str>) -> Option<String> {
+    let tmdb = |url: &str| url.starts_with("https://image.tmdb.org/");
+    let poster = match md.thumb.as_deref() {
+        None => PosterSource::None,
+        Some(u) if tmdb(u) => PosterSource::Tmdb,
+        Some(_) => PosterSource::Kinopoisk,
+    };
+    let background = match md.art.as_deref() {
+        None => BackgroundSource::None,
+        Some(u) if tmdb(u) => BackgroundSource::Tmdb,
+        Some(u) if card == CardSource::Tmdb || Some(u) == kp_cover => BackgroundSource::Kinopoisk,
+        Some(_) => BackgroundSource::Still,
+    };
+    let people: Vec<&crate::plex::types::Person> = md.role.iter().chain(&md.director).chain(&md.writer).chain(&md.producer).collect();
+    let record = SubRecord {
+        key: md.rating_key.clone(),
+        kind,
+        title: md.title.clone(),
+        year: md.year,
+        card,
+        poster,
+        background,
+        photos_tmdb: people.iter().filter(|p| p.thumb.as_deref().is_some_and(|t| t.contains("image.tmdb.org"))).count(),
+        photos_total: people.len(),
+        ts: chrono::Utc::now().timestamp(),
+    };
+    let summary = record.summary();
+    st.substitutes.record(record);
+    summary
+}
+
+/// Итог карточки для журнала с подменами, если они есть: «… · подмены: обложка — TMDB».
+pub(crate) fn with_substitutes(outcome: String, summary: Option<String>) -> String {
+    match summary {
+        Some(s) => format!("{outcome} · подмены: {s}"),
+        None => outcome,
+    }
+}
+
 /// Итог запроса для журнала: класс, текст и то, что известно о найденном.
 pub(crate) struct Outcome {
     class: Class,
@@ -160,11 +209,12 @@ pub(crate) struct Outcome {
     title: Option<String>,
     via: Option<String>,
     naming: Option<Naming>,
+    tmdb: bool,
 }
 
 impl Outcome {
     fn new(class: Class, text: impl Into<String>) -> Self {
-        Outcome { class, text: text.into(), kp_id: None, title: None, via: None, naming: None }
+        Outcome { class, text: text.into(), kp_id: None, title: None, via: None, naming: None, tmdb: false }
     }
 
     /// Plex получил запись или список.
@@ -202,6 +252,12 @@ impl Outcome {
         self
     }
 
+    /// Ответ собран из TMDB (названия на Кинопоиске нет).
+    pub(crate) fn tmdb(mut self) -> Self {
+        self.tmdb = true;
+        self
+    }
+
     /// Что известно об имени файла серии (сопоставление сезона): путь и неверно ли его прочитает Plex.
     pub(crate) fn naming(mut self, misread: bool, file: &str) -> Self {
         self.naming = Some(Naming { misread, file: Some(file.to_string()) });
@@ -215,6 +271,7 @@ pub(crate) fn record(st: &AppState, what: What, hint: &str, t0: Instant, from_ca
     e.title = outcome.title;
     e.via = outcome.via;
     e.naming = outcome.naming;
+    e.tmdb = outcome.tmdb;
     st.journal.record(e);
 }
 
@@ -374,7 +431,9 @@ pub(crate) async fn find_or_answer(
     }
     match find(&st.kp, hint, kind).await {
         Ok(f) => Ok(f),
-        Err(KpError::NoKey | KpError::NotFound) => Err(empty_match(st, provider, what, hint_text, t0, Outcome::not_found("не нашёл"))),
+        // «ничего» — как пустой результат: дальше решают сопоставление и запасной путь через TMDB
+        Err(KpError::NotFound) => Ok(MatchResult::default()),
+        Err(KpError::NoKey) => Err(empty_match(st, provider, what, hint_text, t0, Outcome::not_found("не нашёл"))),
         Err(e) => {
             record(st, what, hint_text, t0, false, Outcome::error(format!("ошибка: {e}")));
             Err(unavailable(&e))
@@ -434,6 +493,17 @@ pub(crate) async fn best_and_candidates(
         }
     }
     list.extend(found.candidates.iter().filter(|c| Some(c.id) != best_id).filter_map(candidate));
+    // Кинопоиск не дал ничего: карточка из TMDB (запасной путь); при ручном поиске варианты TMDB — после вариантов Кинопоиска
+    if list.is_empty() {
+        if let Some((item, outcome)) = super::tmdb::auto_match(st, hint, kind).await {
+            list.push(item);
+            best = Some(outcome);
+        }
+    }
+    if hint.manual {
+        let extra = super::tmdb::candidates(st, hint, kind, &list).await;
+        list.extend(extra);
+    }
     let outcome = match best {
         Some(b) if hint.manual => Outcome { text: format!("{}, вариантов в ответе: {}", b.text, list.len()), ..b },
         Some(b) => b,
