@@ -17,7 +17,9 @@ It works with Plex Media Server 1.43 and newer, which can connect external metad
 - For series: seasons, episode titles and dates, where Kinopoisk has them.
 - Finds a movie by the number in the folder name (`Title (year) kp-123456`), and without a number, by title and year.
 - Keeps Kinopoisk answers on disk: scanning the library again spends no requests.
-- A web page for the owner: an overview («Обзор») with a «Требует внимания» ("needs attention") list, a check tool («Проверка»; "what the provider will find and which card Plex will get"), a journal («Журнал») of everything Plex asked, and settings («Настройки»).
+- Crops photos of actors to the face, so the whole head fits into the Plex circle.
+- With a free TMDB key (optional): bigger photos of actors, a background and a poster where Kinopoisk has none, and a card for a new release that Kinopoisk does not have yet. Without the key everything works on Kinopoisk alone. [More](#photos-backgrounds-and-the-fallback-source-tmdb).
+- A web page for the owner: an overview («Обзор») with a «Требует внимания» ("needs attention") list, a list of substitutes («Подмены»; what was taken from somewhere other than Kinopoisk, and for which title), a check tool («Проверка»; "what the provider will find and which card Plex will get"), a journal («Журнал») of everything Plex asked, and settings («Настройки»).
 
 The web page itself is in Russian: in this text its labels are given in Russian with the translation in brackets.
 
@@ -98,7 +100,7 @@ Need more requests a day? The author of the service asks to write to him: the co
 
 The data belongs to Kinopoisk. The project is not affiliated with Kinopoisk or Plex.
 
-Photos of people, when a TMDB key is set, come from [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
+When a TMDB key is set, part of the data comes from [TMDB](https://www.themoviedb.org/): photos of people, backgrounds and posters that Kinopoisk lacks, and cards of new releases. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Face detection: SeetaFace Engine (BSD 2-Clause) through the rustface library. The license text is in `assets/LICENSE-SeetaFace.txt`.
 
@@ -184,10 +186,14 @@ On the web page you can set the key and the card settings (ratings line, titles 
 | `KP_FOREIGN_TITLES` | Russian | `original`: titles of foreign films are Original (on the page: "Titles of foreign films": Russian / Original) |
 | `KP_PERSON_PHOTOS` | `proxy` | photos of people: `proxy` (larger face, through an image service), `full` (whole portrait with side margins, same service), `own` (from the provider's address), `original` (as on Kinopoisk) |
 | `KP_IMAGE_PROXY` | `wsrv.nl` | template of the image service address (`https://…{url}…`) |
-| `KP_TMDB_KEY` | — | optional: a TMDB key, photos of people from TMDB (see below) |
+| `KP_TMDB_KEY` | — | optional: a TMDB key — photos of actors, missing backgrounds and posters, cards of new releases ([more](#photos-backgrounds-and-the-fallback-source-tmdb)) |
 | `KP_TMDB_KEY_FILE` | — | path to a file with the TMDB key (instead of `KP_TMDB_KEY`) |
 | `KP_BASE_URL` | `https://kinopoiskapiunofficial.tech` | address of the API (usually no need to change) |
 | `TZ` | UTC | time zone for the time in the journal (for example `Europe/Moscow`) |
+
+## Photos, backgrounds and the fallback source (TMDB)
+
+Everything in this section is on by default and can be switched off on the page: «Настройки → Карточки в Plex» ("Settings → Cards in Plex"). A TMDB key is needed only for the items that name it.
 
 ### Cropping photos to the face
 
@@ -273,6 +279,8 @@ You can skip the cache: it fills up again, but it costs requests. `settings.json
 - The provider does not download, rename or move files. It only suggests data to Plex.
 - The ready-made files are a `linux/amd64` image and an `.exe` for Windows. Other systems and ARM are not built yet.
 - The data is what Kinopoisk has: if it has a mistake, the card will have it too.
+- Kinopoisk photos of actors are tight portraits: the provider centres the face in the circle, but it cannot add what is not in the frame. With a TMDB key well-known actors get much better photos; the rest keep the Kinopoisk ones.
+- Not every title gets a background and a poster: if neither Kinopoisk nor TMDB has the picture, there is nowhere to take it from.
 
 ## License
 
