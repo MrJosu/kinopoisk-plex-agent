@@ -140,6 +140,7 @@ pub(crate) async fn movie_card(st: &AppState, id: i64, tmdb: bool) -> Result<Mov
         notes.push("карточка из устаревшего кэша".to_string());
     }
     let mut opt = options(st);
+    opt.year_hint = st.kp.hint_year(id);
     if tmdb {
         card_extras(st, TitleKind::Movie, &film.value, &staff, &mut opt).await;
     }

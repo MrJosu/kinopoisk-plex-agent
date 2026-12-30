@@ -377,6 +377,7 @@ async fn part_match(st: &AppState, what_kind: What, hint: &MatchHint, at: Option
             return error(e.status(), &e.text());
         }
     };
+    st.kp.remember_hint_year(id, hint.year);
     let (film, seasons, opt) = (&loaded.film.value, Some(&loaded.seasons), options(st));
     let (item, key) = match episode {
         Some(e) => (episode_item(film, seasons, season, e, &opt), TvKey::Episode(id, season, e)),
@@ -446,6 +447,7 @@ async fn metadata_answer(st: &AppState, what: What, key: &str, with_children: bo
     let mut opt = options(st);
     // фото людей из TMDB, лица на них и замены обложки и фона — только у карточки сериала
     if matches!(tk, TvKey::Show(_)) {
+        opt.year_hint = st.kp.hint_year(show_id(&tk));
         card_extras(st, TitleKind::Tv, &loaded.film.value, &loaded.staff, &mut opt).await;
     }
     let (film, seasons) = (&loaded.film.value, Some(&loaded.seasons));

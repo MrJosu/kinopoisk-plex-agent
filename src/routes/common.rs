@@ -19,6 +19,7 @@ use crate::map::images::{good_url, movie_images};
 use crate::face::Crop;
 use crate::map::{face_sources, shown_staff, CardArt, MapOptions, PersonThumbs};
 use crate::kp::model::{Film, StaffEntry};
+use crate::poster::{usual_address, Poster};
 use crate::substitutes::{BackgroundSource, CardSource, PosterSource, Record as SubRecord, TitleType};
 use crate::tmdb::{PersonRef, TitleArt, TitleKind, TitleRef};
 use crate::matching::{find, find_by_title, Kind, MatchHint, MatchResult, Via};
@@ -98,38 +99,49 @@ pub(crate) async fn face_crops(st: &AppState, card: i64, staff: &[StaffEntry], p
 const ART_BUDGET: Duration = crate::face::BUDGET;
 
 /// Что Кинопоиск знает о названии — для поиска его на TMDB.
-fn title_ref(film: &Film, kind: TitleKind) -> TitleRef {
+fn title_ref(st: &AppState, film: &Film, kind: TitleKind) -> TitleRef {
     let text = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let known = match kind {
+        TitleKind::Movie => crate::map::dates::known_year(film.year),
+        TitleKind::Tv => crate::map::tv::show_year(film),
+    };
+    // года у Кинопоиска ещё нет — ищем с годом из имени папки
+    let year = known.or_else(|| st.kp.hint_year(film.kinopoisk_id));
     TitleRef {
         kp_id: film.kinopoisk_id,
         imdb: text(&film.imdb_id).filter(|i| i.starts_with("tt")),
         title_ru: text(&film.name_ru),
         title_original: text(&film.name_original).or_else(|| text(&film.name_en)),
-        year: match kind {
-            TitleKind::Movie => crate::map::dates::known_year(film.year),
-            TitleKind::Tv => crate::map::tv::show_year(film),
-        },
+        year,
+        hinted: known.is_none() && year.is_some(),
     }
 }
 
 /// Замены обложки и фона. Фон: обложка-фон Кинопоиска есть — ничего не ищем; иначе фон TMDB; иначе первый кадр
-/// Кинопоиска (один запрос к Кинопоиску, ответ — из его кэша). Обложка: только с ключом TMDB и включёнными «Фонами
-/// и обложками из TMDB» — обложка Кинопоиска проверяется один раз (заглушка или нет), заглушка заменяется обложкой
-/// TMDB, если она есть. Сбой любого шага — замены нет.
+/// Кинопоиска (один запрос к Кинопоиску, ответ — из его кэша). Обложка: адрес в карточке Кинопоиска проверяется только с
+/// ключом TMDB и включёнными «Фонами и обложками из TMDB» — заглушка заменяется обложкой TMDB, если она есть. Адреса в
+/// карточке нет — проверяется обычный адрес обложки (и без ключа TMDB): настоящая картинка — она и есть обложка, иначе
+/// обложка TMDB. Сбой любого шага — замены нет.
 async fn card_art(st: &AppState, kind: TitleKind, film: &Film) -> CardArt {
     let eff = st.settings.effective(&st.cfg);
     let tmdb = st.tmdb.as_ref().filter(|_| eff.tmdb_art);
     let has_cover = good_url(film.cover_url.as_deref()).is_some();
-    let placeholder = match (tmdb, good_url(film.poster_url.as_deref())) {
-        (Some(tmdb), Some(url)) => !tmdb.poster_is_real(film.kinopoisk_id, url).await,
-        _ => false,
+    let id = film.kinopoisk_id;
+    let mut art = CardArt::default();
+    let no_poster = match good_url(film.poster_url.as_deref()) {
+        Some(url) => tmdb.is_some() && st.posters.check(st.kp.cache(), id, url).await == Poster::Placeholder,
+        None => {
+            let url = usual_address(&st.cfg.kp_base, id);
+            let real = st.posters.check(st.kp.cache(), id, &url).await == Poster::Real;
+            art.poster = real.then_some(url);
+            !real
+        }
     };
     let found = match tmdb {
-        Some(tmdb) if !has_cover || placeholder => tmdb.title_art(kind, &title_ref(film, kind)).await.unwrap_or_default(),
+        Some(tmdb) if !has_cover || no_poster => tmdb.title_art(kind, &title_ref(st, film, kind)).await.unwrap_or_default(),
         _ => TitleArt::default(),
     };
-    let mut art = CardArt::default();
-    if placeholder {
+    if no_poster {
         art.poster = found.poster.map(|p| format!("{}{p}", crate::config::TMDB_POSTER_BASE));
     }
     if !has_cover {
@@ -478,6 +490,7 @@ pub(crate) async fn best_and_candidates(
         match card {
             Ok(f) => {
                 from_cache = f.from_cache;
+                st.kp.remember_hint_year(id, hint.year);
                 let it = item(&f.value, &opt);
                 best = Some(Outcome::found(format!("{} «{}» ({how})", key_of(id), it.title)).id(id).title(&it.title).via(&how));
                 list.push(it);
@@ -651,7 +664,7 @@ pub(crate) async fn load_images(
 /// из кэша или поиском — не дольше общего срока.
 async fn tmdb_images(st: &AppState, kind: TitleKind, film: &Film) -> Vec<Image> {
     let Some(tmdb) = st.tmdb.as_ref().filter(|_| st.settings.effective(&st.cfg).tmdb_art) else { return Vec::new() };
-    let art = tokio::time::timeout(ART_BUDGET, tmdb.title_art(kind, &title_ref(film, kind))).await.ok().flatten().unwrap_or_default();
+    let art = tokio::time::timeout(ART_BUDGET, tmdb.title_art(kind, &title_ref(st, film, kind))).await.ok().flatten().unwrap_or_default();
     let image = |kind: &str, base: &str, path: Option<String>| path.map(|p| Image { r#type: kind.into(), url: format!("{base}{p}") });
     [image("coverPoster", crate::config::TMDB_POSTER_BASE, art.poster), image("background", crate::config::TMDB_BACKDROP_BASE, art.backdrop)].into_iter().flatten().collect()
 }

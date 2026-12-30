@@ -16,6 +16,7 @@ use crate::routes::api::{check, journal, overview, settings, substitutes};
 use crate::routes::{auth, img, movie, site, tv};
 use crate::face::FaceFinder;
 use crate::kp::cache::{CacheStats, DiskCache};
+use crate::poster::PosterCheck;
 use crate::settings::SettingsStore;
 use crate::substitutes::SubstituteStore;
 use crate::tmdb::TmdbClient;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub faces: Option<Arc<FaceFinder>>,
     /// «Подмены»: какие части карточек пришли не с карточки Кинопоиска.
     pub substitutes: Arc<SubstituteStore>,
+    /// Проверка обложек Кинопоиска: настоящая или заглушка (ключ TMDB не нужен).
+    pub posters: Arc<PosterCheck>,
 }
 
 /// Кэши на диске разом: ответы Кинопоиска, ответы TMDB и найденные лица (двух последних может не быть).

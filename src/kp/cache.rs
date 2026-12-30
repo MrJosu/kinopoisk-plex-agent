@@ -96,6 +96,8 @@ impl DiskCache {
             // точка отсчёта возраста и отметка «такого номера нет»
             format!("age_{id}.json"),
             format!("missing_{id}.json"),
+            // настоящая ли обложка: у свежего названия она могла появиться
+            format!("poster-ok2-{id}.json"),
         ];
         let images = format!("images_{id}_");
         let mut n = 0;
@@ -130,9 +132,14 @@ impl DiskCache {
     /// Убирает все отметки «такого номера нет» (`missing:*`) любого возраста; сколько убрано. Вызывается при запуске:
     /// после перезапуска Кинопоиск всегда спрашивается заново. Остальные записи не трогаются. Работа с диском.
     pub fn forget_missing(&self) -> usize {
+        self.forget_prefix("missing_")
+    }
+
+    /// Убирает записи любого возраста, у которых имя файла начинается с `prefix`; сколько убрано. Работа с диском.
+    pub fn forget_prefix(&self, prefix: &str) -> usize {
         let mut n = 0;
         for (name, path) in self.files() {
-            if name.starts_with("missing_") && fs::remove_file(&path).is_ok() {
+            if name.starts_with(prefix) && fs::remove_file(&path).is_ok() {
                 n += 1;
             }
         }

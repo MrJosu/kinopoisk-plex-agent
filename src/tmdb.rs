@@ -36,11 +36,8 @@ const PAUSE: Duration = Duration::from_secs(600);
 const DOWN_PAUSE: Duration = Duration::from_secs(300);
 /// Запросов о людях к TMDB одновременно не больше стольких.
 const PERSON_JOBS: usize = 8;
-/// Картинки названия на TMDB (найдено или точно нет) и проверка обложки Кинопоиска помнятся месяц.
+/// Картинки названия на TMDB (найдено или точно нет) помнятся месяц.
 const TTL_TITLE: i64 = 30 * DAY;
-const TTL_POSTER: i64 = 30 * DAY;
-/// Чтобы отличить настоящую обложку (JPEG) от заглушки, хватает начала файла: больше этого не читаем.
-const POSTER_PEEK: usize = 4096;
 /// Карточка из TMDB (название, которого нет на Кинопоиске): описание — неделя, сезон — два дня, картинки — месяц,
 /// «такого номера нет» — день, ответ поиска для сопоставления — день.
 const TTL_CARD: i64 = 7 * DAY;
@@ -95,10 +92,6 @@ pub struct TmdbClient {
     down: Mutex<Option<Instant>>,
     /// Карточки (номер Кинопоиска), для которых поиск уже идёт: второй такой же не начинается, а ждёт первого.
     in_flight: Mutex<HashMap<i64, watch::Receiver<Done>>>,
-    /// Клиент для проверки обложек Кинопоиска: без ключа и заголовков, переадресации разрешены.
-    posters: reqwest::Client,
-    /// Для тестов: откуда на самом деле брать обложку (схема и хост адреса заменяются этим началом).
-    poster_base: Option<String>,
 }
 
 impl fmt::Debug for TmdbClient {
@@ -242,6 +235,16 @@ pub struct TitleRef {
     pub title_ru: Option<String>,
     pub title_original: Option<String>,
     pub year: Option<i32>,
+    /// Года у Кинопоиска нет, `year` — из имени папки. Ответ запоминается отдельно от поиска без года: прежнее «не
+    /// нашлось» (одноимённых несколько) не должно месяц мешать поиску с годом.
+    pub hinted: bool,
+}
+
+impl TitleRef {
+    fn cache_key(&self, kind: TitleKind) -> String {
+        let year = self.year.filter(|_| self.hinted).map(|y| format!("-y{y}")).unwrap_or_default();
+        format!("tmdb-title-{}-{}{year}", kind.word(), self.kp_id)
+    }
 }
 
 /// Результат поиска `/search/movie` и `/search/tv`.
@@ -439,20 +442,7 @@ impl TmdbClient {
             rejected: Mutex::new(None),
             down: Mutex::new(None),
             in_flight: Mutex::new(HashMap::new()),
-            posters: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::limited(5))
-                .connect_timeout(CONNECT_TIMEOUT)
-                .timeout(TOTAL_TIMEOUT)
-                .build()
-                .expect("клиент HTTP для обложек"),
-            poster_base: None,
         }
-    }
-
-    /// Только для тестов: обложки Кинопоиска брать не с их хоста, а с `base` (тот же путь).
-    pub fn with_poster_base(mut self, base: &str) -> Self {
-        self.poster_base = Some(base.trim_end_matches('/').to_string());
-        self
     }
 
     /// Тайм-ауты запросов к TMDB и Викиданным: на подключение и на весь запрос (в работе — 3 и 8 с).
@@ -734,8 +724,8 @@ impl TmdbClient {
     }
 
     /// Картинки названия из кэша (месяц): `Some` — ответ уже есть (в том числе «картинок нет»), `None` — не знаем.
-    pub fn cached_title_art(&self, kind: TitleKind, kp_id: i64) -> Option<TitleArt> {
-        let body = self.cache.get(&format!("tmdb-title-{}-{kp_id}", kind.word()), TTL_TITLE, now())?;
+    fn cached_title_art(&self, key: &str) -> Option<TitleArt> {
+        let body = self.cache.get(key, TTL_TITLE, now())?;
         let art: TitleArt = serde_json::from_str(&body).ok()?;
         Some(TitleArt { backdrop: photo_path(art.backdrop), poster: photo_path(art.poster) })
     }
@@ -745,7 +735,8 @@ impl TmdbClient {
     /// (и году, если он известен) с проверкой названия и года (`pick`). Окончательный ответ (нашлось или точно нет)
     /// запоминается на месяц; сбой сети, 5xx, 401 и пауза — `None` без записи.
     pub async fn title_art(&self, kind: TitleKind, t: &TitleRef) -> Option<TitleArt> {
-        if let Some(art) = self.cached_title_art(kind, t.kp_id) {
+        let key = t.cache_key(kind);
+        if let Some(art) = self.cached_title_art(&key) {
             return Some(art);
         }
         if self.resting() {
@@ -763,7 +754,7 @@ impl TmdbClient {
             Some(art) => art,
             None => self.search_art(kind, t).await?,
         };
-        let _ = self.cache.put(&format!("tmdb-title-{}-{}", kind.word(), t.kp_id), &serde_json::to_string(&art).unwrap_or_default(), now());
+        let _ = self.cache.put(&key, &serde_json::to_string(&art).unwrap_or_default(), now());
         Some(art)
     }
 
@@ -789,38 +780,6 @@ impl TmdbClient {
             Reply::Missing => Some(TitleArt::default()),
             Reply::Rejected | Reply::Down | Reply::Failed => None,
         }
-    }
-
-    /// Настоящая ли обложка у названия на Кинопоиске. Для названия без обложки Кинопоиск отдаёт по тому же адресу
-    /// небольшую заглушку PNG, а настоящие обложки — JPEG: смотрим начало файла (не больше 4 КБ). Ответ помнится месяц
-    /// (`poster-ok-<номер>`); не скачалось — считаем настоящей и не запоминаем.
-    pub async fn poster_is_real(&self, kp_id: i64, url: &str) -> bool {
-        let key = format!("poster-ok-{kp_id}");
-        if let Some(real) = self.cache.get(&key, TTL_POSTER, now()).and_then(|b| serde_json::from_str::<serde_json::Value>(&b).ok()?["real"].as_bool()) {
-            return real;
-        }
-        let fetch = match &self.poster_base {
-            Some(base) => {
-                let path = url.split_once("://").and_then(|(_, rest)| rest.find('/').map(|i| &rest[i..])).unwrap_or("/");
-                format!("{base}{path}")
-            }
-            None => url.to_string(),
-        };
-        let Ok(mut resp) = self.posters.get(fetch).send().await else { return true };
-        if !resp.status().is_success() {
-            return true;
-        }
-        let mut head = Vec::new();
-        while head.len() < 3 {
-            match resp.chunk().await {
-                Ok(Some(chunk)) => head.extend_from_slice(&chunk[..chunk.len().min(POSTER_PEEK - head.len())]),
-                Ok(None) => break,
-                Err(_) => return true,
-            }
-        }
-        let real = head.starts_with(&[0xFF, 0xD8, 0xFF]);
-        let _ = self.cache.put(&key, &serde_json::json!({ "real": real }).to_string(), now());
-        real
     }
 
     /// JSON для карточки из TMDB: свежий кэш → сеть (годный — в кэш; 404 — отметка «нет такого» на день) → после сбоя

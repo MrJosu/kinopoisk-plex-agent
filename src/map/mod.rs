@@ -52,6 +52,8 @@ pub struct MapOptions {
     pub face_crops: HashMap<String, Crop>,
     /// Замены обложки и фона карточки (из TMDB или кадр Кинопоиска), когда своих у Кинопоиска нет.
     pub art: CardArt,
+    /// Год из имени папки: год карточки, если Кинопоиск его не знает. На дату выхода не влияет.
+    pub year_hint: Option<i32>,
     /// Чьи номера в ratingKey и GUID: Кинопоиска или TMDB (карточка из TMDB для названия, которого на Кинопоиске нет).
     pub family: Family,
 }
@@ -306,7 +308,7 @@ pub fn movie_metadata(film: &Film, staff: &[StaffEntry], dist: &[Distribution], 
         key: item_path(&key),
         rating_key: key,
         guid: opt.family.movie_guid(film.kinopoisk_id),
-        year: dates::known_year(film.year),
+        year: dates::known_year(film.year).or(opt.year_hint),
         originally_available_at: dates::premiere_date(dist, film.year),
         ..card(film, staff, opt)
     }

@@ -7,6 +7,7 @@ use kp_provider::face::{self, FaceFinder};
 use kp_provider::journal::Journal;
 use kp_provider::kp::cache::DiskCache;
 use kp_provider::kp::client::KpClient;
+use kp_provider::poster::PosterCheck;
 use kp_provider::settings::{startup_warnings, SettingsStore};
 use kp_provider::substitutes::SubstituteStore;
 use kp_provider::tmdb::TmdbClient;
@@ -49,7 +50,11 @@ async fn main() {
     give_key(&kp, &settings, &cfg);
     // фото людей из TMDB — только с ключом TMDB; свой кэш в папке `tmdb`. Папка не создаётся — фото с Кинопоиска
     let tmdb = cfg.tmdb_key.clone().and_then(|key| match DiskCache::new(cfg.data_dir.join("tmdb")) {
-        Ok(cache) => Some(Arc::new(TmdbClient::new(&cfg.tmdb_base, &cfg.wikidata_url, key, cache))),
+        Ok(cache) => {
+            // ответы прежней проверки обложек («не JPEG — заглушка») больше не читаются
+            cache.forget_prefix("poster-ok-");
+            Some(Arc::new(TmdbClient::new(&cfg.tmdb_base, &cfg.wikidata_url, key, cache)))
+        }
         Err(e) => {
             eprintln!("Предупреждение: не удалось создать папку кэша TMDB в {}: {e}; фото людей берутся с Кинопоиска", cfg.data_dir.display());
             None
@@ -92,6 +97,7 @@ async fn main() {
         tmdb,
         faces,
         substitutes,
+        posters: Arc::new(PosterCheck::default()),
     });
 
     let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {

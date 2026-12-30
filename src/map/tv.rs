@@ -117,7 +117,7 @@ pub fn show_metadata(film: &Film, staff: &[StaffEntry], dist: &[Distribution], s
         rating_key: f.tv_key(&k),
         key: children_path(&f.tv_key(&k)),
         guid: f.tv_guid(&k),
-        year,
+        year: year.or(opt.year_hint),
         originally_available_at: first_episode.or_else(|| super::dates::premiere_date(dist, year)).or_else(|| season_date(first_season).map(fmt)),
         ..card(film, staff, opt)
     }

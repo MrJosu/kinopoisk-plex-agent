@@ -8,6 +8,7 @@ pub mod map;
 pub mod matching;
 pub mod person_photo;
 pub mod plex;
+pub mod poster;
 pub mod routes;
 pub mod settings;
 pub mod substitutes;

@@ -424,6 +424,20 @@ impl KpClient {
         let _ = self.cache.put(&key, &body, now());
     }
 
+    /// Запоминает год, который Plex прислал при сопоставлении с этим номером (из имени папки): он нужен карточке, у которой
+    /// Кинопоиск года ещё не знает. Без срока годности, новый год заменяет прежний; года нет — ничего.
+    pub fn remember_hint_year(&self, id: i64, year: Option<i32>) {
+        let Some(year) = year.filter(|y| *y > 1800) else { return };
+        if self.hint_year(id) != Some(year) {
+            let _ = self.cache.put(&format!("hint-year-{id}"), &year.to_string(), now());
+        }
+    }
+
+    /// Год из имени папки, запомненный `remember_hint_year`.
+    pub fn hint_year(&self, id: i64) -> Option<i32> {
+        self.cache.get_stale(&format!("hint-year-{id}"))?.parse().ok()
+    }
+
     /// «Старое» название: вышло больше 120 дней назад. Записи нет, она не читается, точки отсчёта нет, сериал идёт —
     /// «свежее». Сети не трогает.
     fn is_old(&self, id: i64) -> bool {

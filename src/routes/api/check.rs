@@ -350,7 +350,8 @@ async fn run(st: &AppState, kind: Kind, parsed: &Parsed, season: Option<u32>) ->
             replaced = swapped;
             match loaded {
                 Ok(loaded) => {
-                    let opt = options(st);
+                    let mut opt = options(st);
+                    opt.year_hint = st.kp.hint_year(loaded.film.value.kinopoisk_id);
                     let seasons = Some(&loaded.seasons);
                     let chosen = season.or(parsed.season).unwrap_or(1);
                     let on_kp = kp_season_numbers(seasons);
